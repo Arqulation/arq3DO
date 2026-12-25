@@ -106,6 +106,10 @@ void cpuLoaded(struct Tdo* t) { arm60_Loaded(t); }
 
 void cpuRun(struct Tdo* t) {
 	while (t->cpu.time < t->deadline) {
-		arm60_step(t);
+		if (t->cels.running) {
+			celRun(t);
+		} else {
+			arm60_step(t);
+		}
 	}
 }

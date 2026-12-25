@@ -92,6 +92,16 @@ struct TdoMadam {
 	int64_t playerAt, expansionAt;
 };
 
+// The cel engine: what it keeps from one control block to the next
+struct TdoCels {
+	bool running;
+	uint32_t next;                // the control block to come
+	uint32_t flags, pre0, pre1, pixc;
+	int32_t x, y, hdx, hdy, vdx, vdy, hddx, hddy;
+	uint16_t plut[32];
+	int64_t cost;
+};
+
 // What the display list set for the lines being drawn
 struct TdoVideo {
 	uint16_t line;
@@ -131,6 +141,7 @@ struct Tdo {
 	struct TdoCpu cpu;
 	struct TdoClio clio;
 	struct TdoMadam madam;
+	struct TdoCels cels;
 	struct TdoVideo video;
 	struct TdoDrive drive;
 	bool overlay;                 // the ROM answers at address 0, until something is written there
@@ -214,6 +225,9 @@ void madamPlayerBus(struct Tdo* t);
 void madamExpansion(struct Tdo* t);
 void madamExpansionStart(struct Tdo* t);
 enum { MADAM_DMA = 0x400, DMA_EXPANSION = 20, DMA_PLAYER_BUS = 23, DMA_DISPLAY = 24 };
+// Draws for a while and moves the CPU's time on by what it took, as long as t->cels.running
+void celStart(struct Tdo* t);
+void celRun(struct Tdo* t);
 static inline uint32_t* madamDma(struct Tdo* t, int channel) { return &t->madam.regs[(MADAM_DMA + channel * 16) / 4]; }
 
 // ---- video.c

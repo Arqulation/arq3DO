@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
-// MADAM: the memory's set-up, DMA, and (milestone 2) the cel engine and the matrix unit.
+// MADAM: the memory's set-up, DMA, and (milestone 2) the matrix unit. The cel engine is in cel.c.
 
 #include "tdo.h"
 
@@ -60,9 +60,12 @@ void madamWrite(struct Tdo* t, uint32_t offset, uint32_t value) {
 		t->madam.mctl = value;
 		return;
 	case REG_CEL_START: case REG_CEL_CONTINUE:
-		tdoLog(t, "cels from %08x", madamDma(t, 26)[1]);
+		celStart(t);
 		return;
-	case REG_CEL_STOP: case REG_CEL_PAUSE: case REG_MATRIX_START:
+	case REG_MATRIX_START:
+		tdoLog(t, "matrix %08x", value);
+		return;
+	case REG_CEL_STOP: case REG_CEL_PAUSE:
 		return;
 	}
 	if (offset < sizeof(t->madam.regs)) {
