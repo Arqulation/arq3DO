@@ -205,6 +205,8 @@ void driveRun(struct Tdo* t) {
 		d->dataLength = d->sectorSize;
 		d->dataRead = 0;
 		d->sectors--;
+		tdoLog(t, "sector %d: %02x %02x %02x %02x %02x %02x %02x %02x", d->lba - 1, d->data[0], d->data[1], d->data[2], d->data[3],
+			d->data[4], d->data[5], d->data[6], d->data[7]);
 		clioDrive(t);
 	}
 }

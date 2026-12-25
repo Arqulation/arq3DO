@@ -130,6 +130,7 @@ void madamExpansion(struct Tdo* t) {
 		t->madam.expansionAt += EXPANSION_WORD;
 		return;
 	}
+	tdoLog(t, "expansion DMA done at %06x", dma[0]);
 	t->madam.expansionAt = TDO_NEVER;
 	t->clio.dmaEnable &= ~(1u << 20);
 	t->clio.expansion = (t->clio.expansion & ~0x400u) | 0x80;
