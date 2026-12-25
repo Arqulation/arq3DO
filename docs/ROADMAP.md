@@ -9,7 +9,8 @@ and isn't planned.
    - The three ROMs tried reach their screens without a disc.
    - Discs start: the ROM checks the disc, restarts, and loads the disc's own system, which runs.
 2. **Cels and the matrix unit.** (started: src/tdo/cel.c has every source format, scaled and turned shapes
-   and the pixel processor; the matrix unit is missing) Clipping, the matrix multiplies. First games in play.
+   and the pixel processor; the matrix unit is missing;
+   the six discs tried reach their titles or demos, with sound) Clipping, the matrix multiplies. First games in play.
 3. **Sound, controllers, saves.** (started: src/tdo/dsp.c has the DSP and its DMA channels) CD audio, the player bus as it really is, NVRAM
    files, disc changes for games on more than one disc, the other pads.
 4. **Timing.** What each access costs, the bus shared between the ARM, cels, display and DMA; aborts for memory

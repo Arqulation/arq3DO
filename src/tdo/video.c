@@ -36,6 +36,7 @@ void videoReset(struct Tdo* t) {
 
 static int lastLine(const struct Tdo* t) { return (t->pal ? 311 : 261) + t->video.field; }
 
+// Takes the list's next entry. One for no lines only sets things and leads on to the next.
 static void listEntry(struct Tdo* t) {
 	struct TdoVideo* const v = &t->video;
 	uint32_t const at = v->next;
@@ -45,10 +46,6 @@ static void listEntry(struct Tdo* t) {
 	}
 	uint32_t const control = v->control = *tdoRam(t, at);
 	v->left = control & 0x1FF;
-	if (!v->left) {
-		v->running = false;
-		return;
-	}
 	if (control & VDL_CURRENT) {
 		v->current = *tdoRam(t, at + 4);
 		v->row = 0;
@@ -128,9 +125,11 @@ void videoLine(struct Tdo* t) {
 	if (v->line < LIST_LINE) {
 		return;
 	}
-	if (v->running && !v->left) {
+	// (A list that leads round in a ring of such entries would never end)
+	for (int i = 0; v->running && !v->left && i < 64; i++) {
 		listEntry(t);
 	}
+	v->running &= v->left != 0;
 	int const shown = v->line - FIRST_SHOWN;
 	if (shown >= 0 && shown < tdoHeight(t)) {
 		drawLine(t, &t->picture[shown * tdoWidth(t)]);
