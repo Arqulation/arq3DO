@@ -28,6 +28,7 @@ enum {
 	TDO_MAX_WIDTH = 384,
 	TDO_MAX_HEIGHT = 288,
 	TDO_SAMPLE_RATE = 44100,
+	TDO_DSP_INPUTS = 13,
 	TDO_MAX_SAMPLES = 1024,       // a field's, in stereo pairs
 };
 
@@ -38,6 +39,8 @@ enum TdoIrq {
 	IRQ_EXPANSION = 2,
 	IRQ_TIMER1 = 10,              // and timer 3 is 9, down to timer 15's 3
 	IRQ_DSP = 11,
+	IRQ_DSP_OUTPUT = 12,          // the four channels' next buffer has started
+	IRQ_DSP_INPUT = 16,           // and the thirteen's
 	IRQ_EXPANSION_DMA = 29,
 	IRQ_SECOND = 31,              // one of the second set is waiting
 	IRQ_PLAYER_BUS = 32,
@@ -102,6 +105,28 @@ struct TdoCels {
 	int64_t cost;
 };
 
+struct TdoFifo {
+	uint16_t data[8];
+	uint8_t first, count;
+};
+
+struct TdoDsp {
+	uint16_t code[0x200];
+	uint16_t ei[0x100], mem[0x100], eo[0x100];  // what the ARM writes; the DSP's own; what the ARM reads
+	struct TdoFifo fifo[TDO_DSP_INPUTS];
+	uint16_t output[4];
+	uint8_t outputHalf[4];
+	uint16_t pc, stack[4], base[4];
+	uint8_t depth;
+	int32_t acc, clock;
+	bool carry, zero, negative, over, exact;
+	bool running, asleep, locked;
+	uint16_t semaphore, semaphoreStatus;
+	uint32_t noise;
+	int64_t sampleAt;             // when the next sample is due, and the part of a tick past it
+	uint32_t sampleRest;
+};
+
 // What the display list set for the lines being drawn
 struct TdoVideo {
 	uint16_t line;
@@ -143,13 +168,13 @@ struct Tdo {
 	struct TdoClio clio;
 	struct TdoMadam madam;
 	struct TdoCels cels;
+	struct TdoDsp dsp;
 	struct TdoVideo video;
 	struct TdoDrive drive;
 	bool overlay;                 // the ROM answers at address 0, until something is written there
 	bool abort;                   // the CPU's access is refused: it takes a data abort
 	bool reset;                   // the CPU starts again after this instruction
 	bool plainRam;                // it doesn't, and the memory is set up as it is: 2 MB of DRAM, then the VRAM
-	uint32_t sampleClock;         // what is left over of the sound's clock
 	uint8_t nvram[TDO_NVRAM_SIZE];
 	uint32_t ram[TDO_RAM_SIZE / 4];  // DRAM, then VRAM; words as the ARM sees them
 	uint8_t savedEnd;
@@ -231,6 +256,14 @@ enum { MADAM_DMA = 0x400, DMA_EXPANSION = 20, DMA_PLAYER_BUS = 23, DMA_DISPLAY =
 void celStart(struct Tdo* t);
 void celRun(struct Tdo* t);
 static inline uint32_t* madamDma(struct Tdo* t, int channel) { return &t->madam.regs[(MADAM_DMA + channel * 16) / 4]; }
+
+// ---- dsp.c: the sound
+
+void dspReset(struct Tdo* t);
+void dspSample(struct Tdo* t);    // the stereo sample that is due
+void dspFlush(struct Tdo* t, uint32_t channels);
+uint32_t dspRead(struct Tdo* t, uint32_t offset);
+void dspWrite(struct Tdo* t, uint32_t offset, uint32_t value);
 
 // ---- video.c
 

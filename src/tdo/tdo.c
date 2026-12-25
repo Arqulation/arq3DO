@@ -124,6 +124,7 @@ void tdoPower(struct Tdo* t) {
 	t->overlay = true;
 	clioReset(t);
 	madamReset(t);
+	dspReset(t);
 	videoReset(t);
 	driveReset(t);
 	cpuReset(t);
@@ -133,11 +134,11 @@ static int64_t earlier(int64_t a, int64_t b) { return a < b ? a : b; }
 
 void tdoRunField(struct Tdo* t) {
 	uint8_t const field = t->video.field;
-	int64_t const start = t->now;
+	t->sampleCount = 0;
 	while (t->video.field == field) {
 		int64_t due = earlier(t->video.lineAt, t->clio.timerAt);
 		due = earlier(due, earlier(t->madam.playerAt, t->madam.expansionAt));
-		due = earlier(due, driveNext(t));
+		due = earlier(due, earlier(t->dsp.sampleAt, driveNext(t)));
 		t->deadline = due;
 		if (t->cpu.time < due) {
 			cpuRun(t);
@@ -156,15 +157,13 @@ void tdoRunField(struct Tdo* t) {
 		if (due >= t->madam.playerAt) {
 			madamPlayerBus(t);
 		}
+		if (due >= t->dsp.sampleAt) {
+			dspSample(t);
+		}
 		if (due >= t->video.lineAt) {
 			videoLine(t);
 		}
 	}
-	// No sound yet: silence, as long as the field was
-	uint64_t const clock = t->sampleClock + (uint64_t) (t->now - start) * TDO_SAMPLE_RATE;
-	t->sampleCount = (int) (clock / TDO_CLOCK);
-	t->sampleClock = clock % TDO_CLOCK;
-	memset(t->samples, 0, t->sampleCount * 4);
 }
 
 int tdoWidth(const struct Tdo* t) { return t->pal ? 384 : 320; }
@@ -210,15 +209,22 @@ bool tdoLoadState(struct Tdo* t, const void* data, size_t size) {
 	t->video.lineNinths %= 9;
 	t->video.field &= 1;
 	t->video.line %= 625;
-	t->sampleClock %= TDO_CLOCK;
+	struct TdoDsp* const s = &t->dsp;
+	s->pc &= 0x1FF;
+	s->depth &= 3;
+	s->sampleRest %= TDO_SAMPLE_RATE;
+	for (int i = 0; i < TDO_DSP_INPUTS; i++) {
+		s->fifo[i].first &= 7;
+		s->fifo[i].count = s->fifo[i].count > 8 ? 8 : s->fifo[i].count;
+	}
 	tdoMemorySet(t);
 	// Everything due soon after now, and nothing long before it
-	int64_t* const times[] = { &t->cpu.time, &t->clio.timerAt, &t->video.lineAt, &t->madam.playerAt, &t->madam.expansionAt, &d->statusAt, &d->sectorAt };
+	int64_t* const times[] = { &t->cpu.time, &t->clio.timerAt, &t->video.lineAt, &s->sampleAt, &t->madam.playerAt, &t->madam.expansionAt, &d->statusAt, &d->sectorAt };
 	if (t->now < 0 || t->now > INT64_MAX / 4) {
 		t->now = 0;
 	}
 	for (unsigned i = 0; i < sizeof(times) / sizeof(*times); i++) {
-		bool const canWait = i > 2;
+		bool const canWait = i > 3;
 		if (*times[i] < t->now - TDO_CLOCK) {
 			*times[i] = t->now;
 		} else if (*times[i] > t->now + TDO_CLOCK * 4LL) {

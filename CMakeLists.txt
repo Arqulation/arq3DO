@@ -29,7 +29,7 @@ if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/arqulators/CMakeLists.txt)
 endif()
 add_subdirectory(arqulators)
 
-add_library(arq_3do STATIC src/tdo/tdo.c src/tdo/cpu.c src/tdo/clio.c src/tdo/madam.c src/tdo/cel.c src/tdo/video.c src/tdo/drive.c src/tdo/roms.c)
+add_library(arq_3do STATIC src/tdo/tdo.c src/tdo/cpu.c src/tdo/clio.c src/tdo/madam.c src/tdo/cel.c src/tdo/dsp.c src/tdo/video.c src/tdo/drive.c src/tdo/roms.c)
 target_include_directories(arq_3do PUBLIC src)
 target_link_libraries(arq_3do PUBLIC arqulators-arm arqulators-disc arqulators-common ZLIB::ZLIB m)
 target_compile_options(arq_3do PRIVATE -O3 -falign-functions=64)

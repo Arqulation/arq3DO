@@ -2,8 +2,8 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
-// CLIO: interrupts, the sixteen timers, the beam's position, the expansion bus the drive is on, and the
-// sound DSP (milestone 3; until then its registers read 0).
+// CLIO: interrupts, the sixteen timers, the beam's position, the expansion bus the drive is on, and the way
+// to the sound DSP (dsp.c).
 //
 // What the registers do is from MAME 0.289's notes and from what the consoles' own ROMs do with them; the
 // comments say where something was worked out here.
@@ -30,6 +30,7 @@ enum {
 	REG_TIMERS = 0x100,           // to 0x17F: a counter and its reload, sixteen times
 	REG_TIMER_CONTROL = 0x200,    // set and clear for timers 0-7, then for 8-15
 	REG_SLACK = 0x220,
+	REG_FIFO_FLUSH = 0x300,
 	REG_DMA_SET = 0x304,
 	REG_DMA_CLEAR = 0x308,
 	REG_EXPANSION_SET = 0x400,
@@ -207,6 +208,9 @@ uint32_t clioRead(struct Tdo* t, uint32_t offset) {
 	case REG_DATA:
 		return nobody(t) ? 0 : driveData(t);
 	}
+	if (offset >= 0x17D0 && offset < 0x4000) {
+		return dspRead(t, offset);
+	}
 	if (offset < sizeof(c->plain)) {
 		return c->plain[offset >> 2];
 	}
@@ -270,6 +274,9 @@ void clioWrite(struct Tdo* t, uint32_t offset, uint32_t value) {
 		tdoLog(t, "slack = %u", value);
 		c->slack = value & 0x7FF;
 		return;
+	case REG_FIFO_FLUSH:
+		dspFlush(t, value);
+		return;
 	case REG_DMA_SET: case REG_DMA_CLEAR:
 		// (The clear is the one with bit 2 clear here)
 		c->dmaEnable = changed(c->dmaEnable, value, offset == REG_DMA_CLEAR);
@@ -305,7 +312,9 @@ void clioWrite(struct Tdo* t, uint32_t offset, uint32_t value) {
 	default:
 		if (offset < sizeof(c->plain)) {
 			c->plain[offset >> 2] = value;
-		} else if (offset < 0x1800) {
+		} else if (offset >= 0x17D0 && offset < 0x4000) {
+			dspWrite(t, offset, value);
+		} else {
 			tdoLog(t, "clio write %04x = %08x", offset, value);
 		}
 		return;

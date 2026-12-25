@@ -56,7 +56,32 @@ static inline uint32_t busCode(struct Tdo* t, uint32_t address) {
 	return address < TDO_RAM_SIZE && t->plainRam ? t->ram[address >> 2] : tdoRead(t, address & ~3u);
 }
 
+// For testing: -DTDO_WATCH=0x1234,0x5678 logs the registers as the CPU gets to these addresses, and with
+// -DTDO_TRACE=FROM,TO,STEP also where it is every STEP ticks between those times
+#ifdef TDO_WATCH
+static void watch(struct Tdo* t, uint32_t address) {
+#ifdef TDO_TRACE
+	static int64_t const window[] = { TDO_TRACE };
+	static int64_t next;
+	if (t->cpu.time >= window[0] && t->cpu.time < window[1] && t->cpu.time >= next) {
+		next = t->cpu.time + window[2];
+		tdoLog(t, "watch trace %06x mode %02x lr %06x sp %06x", address, t->cpu.cpsr & 0xFF, t->cpu.r[14], t->cpu.r[13]);
+	}
+#endif
+	static uint32_t const at[] = { TDO_WATCH };
+	for (unsigned i = 0; i < sizeof(at) / sizeof(*at); i++) {
+		if (address == at[i]) {
+			uint32_t const* const r = t->cpu.r;
+			tdoLog(t, "watch %06x line %d.%d: %x %x %x %x %x %x", address, t->video.field, t->video.line, r[0], r[1], r[2], r[3], r[4], r[5]);
+		}
+	}
+}
+#else
+#define watch(t, address) ((void) 0)
+#endif
+
 static inline uint32_t busFetch(struct Tdo* t, uint32_t address) {
+	watch(t, address);
 	t->cpu.time += cost(address, t->cpu.fetchSeq);
 	t->cpu.fetchSeq = true;
 	return busCode(t, address);
