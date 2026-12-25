@@ -20,7 +20,7 @@ and isn't planned.
 
 ## Not known yet
 
-Each of these is a guess in the code, marked there, until a manual or a test settles it.
+Each of these is a guess in the code, marked there, until a test settles it.
 
 - What an access costs the ARM: a cycle, two for a jump, eight for the ROM. The ROMs' delay loops suggest that
   the ROM is much slower.
