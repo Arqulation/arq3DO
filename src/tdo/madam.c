@@ -44,7 +44,9 @@ uint32_t madamRead(struct Tdo* t, uint32_t offset) {
 void madamWrite(struct Tdo* t, uint32_t offset, uint32_t value) {
 	switch (offset) {
 	case REG_REVISION:
-		return;                   // (a byte for a logic analyser: the ROMs' own progress)
+		// The ROMs' own messages, a byte at a time, for whoever had a terminal there
+		tdoLog(t, "says %02x", value);
+		return;
 	case REG_MSYS:
 		tdoLog(t, "msys = %08x", value);
 		t->madam.msys = value;

@@ -35,6 +35,7 @@ enum {
 	REG_EXPANSION_SET = 0x400,
 	REG_EXPANSION_CLEAR = 0x404,
 	REG_TRANSFER_COUNT = 0x40C,
+	REG_CHANGED = 0x410,          // two devices whose disc changed
 	REG_SELECT = 0x500,           // to 0x53F, and so are the next three
 	REG_POLL = 0x540,
 	REG_COMMAND = 0x580,
@@ -42,10 +43,12 @@ enum {
 };
 
 // The expansion bus's control bits
+// Why the ARM started, as the ROMs look for it (1 is the power switch)
+enum { CSTAT_RESTART = 0x02, CSTAT_DISC_CHECK = 0x40 };
 enum { EXPANSION_ARM = 0x80, EXPANSION_BUSY = 0x400, EXPANSION_DMA = 0x800, EXPANSION_WRITABLE = 0xCA80 };
 enum { DMA_ENABLE_EXPANSION = 1 << 20 };
 // A device's poll register: three interrupt enables, and what they are for
-enum { POLL_STATUS = 0x10, POLL_DATA = 0x20, POLL_MEDIA = 0x80 };
+enum { POLL_STATUS = 0x10, POLL_DATA = 0x20, POLL_RESET = 0x08, POLL_MEDIA = 0x80 };
 
 enum { TIMER_ON = 1, TIMER_RELOAD = 2, TIMER_CASCADE = 4 };
 
@@ -187,6 +190,14 @@ uint32_t clioRead(struct Tdo* t, uint32_t offset) {
 		return c->expansion;
 	case REG_TRANSFER_COUNT:
 		return c->transferCount;
+	case REG_CHANGED: {
+		// The ROM's check of the disc reads these first: which device it is for
+		uint32_t const changed = t->drive.changed ? 0x4000 : 0;
+		t->drive.changed = false;
+		return changed;
+	}
+	case REG_CHANGED + 4:
+		return 0;
 	case REG_SELECT:
 		return c->select;
 	case REG_POLL:
@@ -217,7 +228,17 @@ void clioWrite(struct Tdo* t, uint32_t offset, uint32_t value) {
 		c->vint[offset == REG_VINT1] = value;
 		return;
 	case REG_CSTAT:
+		// Two bits start the ARM again from the ROM, with everything in memory as it was; the ROM then finds out
+		// why here. A driver that sees the disc change asks for the first, and the ROM's check of the disc returns to
+		// it; the second is the way out of a crash. (Which bit of 0x30 and of 0x88 does it isn't known.)
 		c->cstat = value;
+		if (value & 0x20) {
+			c->cstat = CSTAT_DISC_CHECK;
+			t->reset = true;
+		} else if (value & 0x08) {
+			c->cstat = CSTAT_RESTART;
+			t->reset = true;
+		}
 		return;
 	case REG_WATCHDOG:
 		return;
@@ -266,7 +287,10 @@ void clioWrite(struct Tdo* t, uint32_t offset, uint32_t value) {
 		return;
 	case REG_POLL:
 		if (!nobody(t)) {
-			c->poll = value & 0x0F;
+			c->poll = value & 0x07;
+			if (value & POLL_RESET) {
+				driveStop(t);
+			}
 			if (value & POLL_MEDIA) {
 				t->drive.mediaChanged = false;
 			}

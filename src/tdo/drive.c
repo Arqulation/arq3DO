@@ -31,7 +31,18 @@ void driveReset(struct Tdo* t) {
 	d->statusAt = d->sectorAt = TDO_NEVER;
 	d->sectorSize = 2048;
 	d->speed = 1;
+	d->mediaChanged = d->changed = t->disc != NULL;
 	d->flags = FLAG_DOOR | (t->disc ? FLAG_DISC | FLAG_SPINNING | FLAG_READY : 0);
+}
+
+// What the drive was doing and had to say is dropped
+void driveStop(struct Tdo* t) {
+	struct TdoDrive* const d = &t->drive;
+	d->statusAt = d->sectorAt = TDO_NEVER;
+	d->statusReady = false;
+	d->commandLength = 0;
+	d->sectors = 0;
+	d->dataLength = d->dataRead = 0;
 }
 
 void driveDisc(struct Tdo* t) {
@@ -40,7 +51,7 @@ void driveDisc(struct Tdo* t) {
 	d->sectors = 0;
 	d->sectorAt = TDO_NEVER;
 	d->dataLength = d->dataRead = 0;
-	d->mediaChanged = true;
+	d->mediaChanged = d->changed = true;
 }
 
 static void leadOut(struct Tdo* t, uint8_t msf[3], struct Toc* toc) {
@@ -163,7 +174,8 @@ void driveCommand(struct Tdo* t, uint8_t value) {
 	int const length = answer(t, d->status + 1);
 	d->status[length + 1] = d->flags;
 	d->statusLength = (uint8_t) (length + 2);
-	d->statusAt = t->cpu.time + ANSWER_TIME;
+	// A read's answer comes after its last sector
+	d->statusAt = in[0] == 0x10 && d->sectors ? TDO_NEVER : t->cpu.time + ANSWER_TIME;
 	tdoDue(t, driveNext(t));
 }
 
@@ -204,7 +216,9 @@ void driveRun(struct Tdo* t) {
 		memcpy(d->data, d->sectorSize == 2048 ? raw + 16 : raw, d->sectorSize);
 		d->dataLength = d->sectorSize;
 		d->dataRead = 0;
-		d->sectors--;
+		if (!--d->sectors) {
+			d->statusAt = t->now + ANSWER_TIME;
+		}
 		tdoLog(t, "sector %d: %02x %02x %02x %02x %02x %02x %02x %02x", d->lba - 1, d->data[0], d->data[1], d->data[2], d->data[3],
 			d->data[4], d->data[5], d->data[6], d->data[7]);
 		clioDrive(t);

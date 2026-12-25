@@ -126,6 +126,7 @@ struct TdoDrive {
 	bool statusReady;             // the command's answer can be read
 	int64_t statusAt;
 	uint8_t flags, error, speed;
+	uint8_t changed;              // the ROM's check of the disc hasn't seen it yet
 	uint8_t mediaChanged;
 	uint16_t sectorSize;
 	int32_t lba;
@@ -146,6 +147,7 @@ struct Tdo {
 	struct TdoDrive drive;
 	bool overlay;                 // the ROM answers at address 0, until something is written there
 	bool abort;                   // the CPU's access is refused: it takes a data abort
+	bool reset;                   // the CPU starts again after this instruction
 	bool plainRam;                // it doesn't, and the memory is set up as it is: 2 MB of DRAM, then the VRAM
 	uint32_t sampleClock;         // what is left over of the sound's clock
 	uint8_t nvram[TDO_NVRAM_SIZE];
@@ -240,6 +242,7 @@ void videoSportWrite(struct Tdo* t, uint32_t offset, uint32_t value);
 // ---- drive.c: the CD drive on the expansion bus
 
 void driveReset(struct Tdo* t);
+void driveStop(struct Tdo* t);
 void driveDisc(struct Tdo* t);    // the disc was changed
 void driveCommand(struct Tdo* t, uint8_t value);
 uint8_t driveStatus(struct Tdo* t);

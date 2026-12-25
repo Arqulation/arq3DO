@@ -105,11 +105,23 @@ void cpuReset(struct Tdo* t) {
 void cpuLoaded(struct Tdo* t) { arm60_Loaded(t); }
 
 void cpuRun(struct Tdo* t) {
+	struct TdoCpu* const cpu = &t->cpu;
 	while (t->cpu.time < t->deadline) {
 		if (t->cels.running) {
 			celRun(t);
 		} else {
 			arm60_step(t);
+			if (t->reset) {
+				// The ARM60's reset is an exception like the others: r14 has where it was
+				t->reset = false;
+				t->overlay = true;
+				tdoMemorySet(t);
+				tdoLog(t, "restart, for %02x", t->clio.cstat);
+				uint32_t const from = cpu->r[15] - 4;
+				arm60_stepException(t, MODE_SUPERVISOR, 0, from);
+				cpu->cpsr |= PSR_F;
+				cpu->irqMasked = cpu->fiqMasked = true;
+			}
 		}
 	}
 }
