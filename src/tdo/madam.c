@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
-// MADAM: the memory's set-up, DMA, and (milestone 2) the matrix unit. The cel engine is in cel.c.
+// MADAM: the memory's set-up, DMA and the matrix unit. The cel engine is in cel.c.
 
 #include "tdo.h"
 
@@ -18,6 +18,12 @@ enum {
 	REG_CEL_STOP = 0x104,
 	REG_CEL_CONTINUE = 0x108,
 	REG_CEL_PAUSE = 0x10C,
+	REG_MATRIX = 0x600,
+	REG_MATRIX_BANKS = 0x640,
+	REG_MATRIX_END = 0x6A0,
+	REG_MATRIX_SET = 0x7F0,
+	REG_MATRIX_CLEAR = 0x7F4,
+	REG_MATRIX_STATUS = 0x7F8,
 	REG_MATRIX_START = 0x7FC,
 };
 enum { MCTL_PLAYER_BUS = 0x8000 };
@@ -25,6 +31,80 @@ enum { MCTL_PLAYER_BUS = 0x8000 };
 void madamReset(struct Tdo* t) {
 	t->madam.msys = 0x29;         // 2 MB of DRAM and 1 MB of VRAM
 	t->madam.playerAt = t->madam.expansionAt = TDO_NEVER;
+}
+
+// --- The matrix unit
+//
+// Sixteen words of matrix, and two banks of twelve words of vectors and results: the CPU has one while the
+// unit works on the other, and each start (process 0 is nothing else) exchanges them. The registers are laid
+// out as below, and used as the system's own operamath folio has it: it
+// always writes a vector at 0x640 and finds the result at 0x660 after the next start, or at 0x670 before.
+//
+// Not known, and guessed here: how long each process takes, that results are cut off and not rounded, and
+// what a division by zero leaves. The processes neither the folio's vector calls nor a game has used yet are
+// only logged: the 4 x 1 and 1 x 1 multiplies, the cel corners' (8 and 9) and the plain division.
+
+enum { MATRIX_BANK = 0x10, MATRIX_BIGNUM = 0x40 };
+enum { MATRIX_BUSY = 3, MATRIX_OVERFLOW = 4, MATRIX_DIV_ZERO = 8 };
+enum { MATRIX_MULTIPLY_TICKS = 4, MATRIX_DIVIDE_TICKS = 32 };
+
+// A bank's words are 0x10 bytes apart from the other's, and the bank bit says which of them 0x640 is
+static uint32_t* matrixWord(struct Tdo* t, uint32_t offset) {
+	if (offset >= REG_MATRIX_BANKS && (t->madam.matrixControl & MATRIX_BANK)) {
+		offset ^= 0x10;
+	}
+	return &t->madam.regs[offset >> 2];
+}
+
+static uint32_t matrixResult(struct Tdo* t, int64_t v) {
+	if (v == (int32_t) v) {
+		return (uint32_t) v;
+	}
+	t->madam.matrixStatus |= MATRIX_OVERFLOW;
+	return !(t->madam.matrixControl & MATRIX_BIGNUM) ? (uint32_t) v : v < 0 ? 0x80000001 : 0x7FFFFFFF;
+}
+
+static void matrixStart(struct Tdo* t, uint32_t process) {
+	uint32_t* const m = &t->madam.regs[REG_MATRIX >> 2];
+	uint32_t* const bank = matrixWord(t, REG_MATRIX_BANKS);
+	uint32_t* const out = bank + 8;
+	uint32_t* const n = bank + 16;
+	t->madam.matrixControl ^= MATRIX_BANK;
+	if (!process) {
+		return;
+	}
+	t->madam.matrixStatus = process << 4 & 0xF0;
+	int const size = process == 1 ? 4 : 3;
+	if (process > 3) {
+		tdoLog(t, "matrix process %x isn't there yet", process);
+		return;
+	}
+	uint32_t result[4];
+	for (int row = 0; row < size; row++) {
+		uint64_t sum = 0;    // (the accumulator is 64 bits, and goes round)
+		for (int i = 0; i < size; i++) {
+			sum += (uint64_t) ((int64_t) (int32_t) m[row * 4 + i] * (int32_t) bank[i]);
+		}
+		result[row] = matrixResult(t, (int64_t) sum >> 16);
+	}
+	int ticks = size * size * MATRIX_MULTIPLY_TICKS;
+	if (process == 3) {
+		// x and y by N/Z: N is 64 bits, a 16.16 number in its upper word
+		int64_t const top = (int64_t) ((uint64_t) n[0] << 32 | n[1]) >> 16;
+		int32_t const z = (int32_t) result[2];
+		if (z) {
+			n[2] = matrixResult(t, top / z);
+		} else {
+			t->madam.matrixStatus |= MATRIX_DIV_ZERO;
+			n[2] = top < 0 ? 0x80000001 : 0x7FFFFFFF;
+		}
+		for (int i = 0; i < 2; i++) {
+			result[i] = matrixResult(t, (int64_t) (int32_t) result[i] * (int32_t) n[2] >> 16);
+		}
+		ticks += MATRIX_DIVIDE_TICKS + 2 * MATRIX_MULTIPLY_TICKS;
+	}
+	memcpy(out, result, (size_t) size * 4);
+	t->madam.matrixDone = t->cpu.time + ticks;
 }
 
 uint32_t madamRead(struct Tdo* t, uint32_t offset) {
@@ -37,6 +117,13 @@ uint32_t madamRead(struct Tdo* t, uint32_t offset) {
 		return t->madam.mctl;
 	case REG_DIAGNOSTIC:
 		return 1;
+	case REG_MATRIX_SET: case REG_MATRIX_CLEAR:
+		return t->madam.matrixControl;
+	case REG_MATRIX_STATUS:
+		return t->madam.matrixStatus | (t->cpu.time < t->madam.matrixDone ? MATRIX_BUSY : 0);
+	}
+	if (offset >= REG_MATRIX && offset < REG_MATRIX_END) {
+		return *matrixWord(t, offset);
 	}
 	return offset < sizeof(t->madam.regs) ? t->madam.regs[offset >> 2] : 0;
 }
@@ -65,12 +152,22 @@ void madamWrite(struct Tdo* t, uint32_t offset, uint32_t value) {
 		celStart(t);
 		return;
 	case REG_MATRIX_START:
-		tdoLog(t, "matrix %08x", value);
+		matrixStart(t, value & 15);
+		return;
+	case REG_MATRIX_SET:
+		t->madam.matrixControl |= value & 0x7F;
+		return;
+	case REG_MATRIX_CLEAR:
+		t->madam.matrixControl &= ~value;
+		return;
+	case REG_MATRIX_STATUS:
 		return;
 	case REG_CEL_STOP: case REG_CEL_PAUSE:
 		return;
 	}
-	if (offset < sizeof(t->madam.regs)) {
+	if (offset >= REG_MATRIX && offset < REG_MATRIX_END) {
+		*matrixWord(t, offset) = value;
+	} else if (offset < sizeof(t->madam.regs)) {
 		t->madam.regs[offset >> 2] = value;
 	}
 }

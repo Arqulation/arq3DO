@@ -42,6 +42,8 @@ endif()
 # The headless runner
 add_executable(tdorun tests/tdorun.c)
 target_link_libraries(tdorun arq_3do ZLIB::ZLIB m)
+add_executable(matrixtest tests/matrixtest.c)
+target_link_libraries(matrixtest arq_3do)
 
 # The libretro core, with Arqulators' libretro pieces (core options, files)
 add_library(arq_3do_libretro SHARED libretro/libretro.c)

@@ -9,8 +9,8 @@ and isn't planned.
    - The three ROMs tried reach their screens without a disc.
    - Discs start: the ROM checks the disc, restarts, and loads the disc's own system, which runs.
 2. **Cels and the matrix unit.** (started: src/tdo/cel.c has every source format, scaled and turned shapes
-   and the pixel processor; the matrix unit is missing;
-   the six discs tried reach their titles or demos, with sound) Clipping, the matrix multiplies. First games in play.
+   and the pixel processor; src/tdo/madam.c has the matrix unit's vector multiplies and projection;
+   the six discs tried reach their titles or demos, with sound) The matrix unit's other processes. First games in play.
 3. **Sound, controllers, saves.** (started: src/tdo/dsp.c has the DSP and its DMA channels) CD audio, the player bus as it really is, NVRAM
    files, disc changes for games on more than one disc, the other pads.
 4. **Timing.** What each access costs, the bus shared between the ARM, cels, display and DMA; aborts for memory
@@ -29,7 +29,8 @@ Each of these is a guess in the code, marked there, until a test settles it.
   hangs on what accesses cost.
 - What dsp.c lists at its top: carry after a subtraction, the semaphore's lowest bits, how long instructions take.
 - The line the display list starts at (5), and so which lines are shown.
-- What cel.c lists at its top: words left out of a control block, which pixels a shape covers, the clipping flags.
+- What cel.c lists at its top: a slanted edge's exact pixels, a colour that sets its own multiplier, the "Maria" flag.
+- What madam.c lists above the matrix unit: its times, rounding, and a division by zero.
 - What a result of black is written as when the control block doesn't ask for black (now the lowest bit of red).
 - Which bits written to CLIO's status register restart the ARM.
 - The shape of CLIO's random numbers.

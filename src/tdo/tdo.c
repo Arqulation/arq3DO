@@ -231,6 +231,9 @@ bool tdoLoadState(struct Tdo* t, const void* data, size_t size) {
 			*times[i] = canWait ? TDO_NEVER : t->now;
 		}
 	}
+	if (t->madam.matrixDone > t->now + 1000) {
+		t->madam.matrixDone = t->now;
+	}
 	cpuLoaded(t);
 	return true;
 }

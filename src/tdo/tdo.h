@@ -93,6 +93,8 @@ struct TdoMadam {
 	uint32_t msys, mctl;
 	uint32_t regs[0x200];         // the registers that only keep what is written
 	int64_t playerAt, expansionAt;
+	uint32_t matrixControl, matrixStatus;
+	int64_t matrixDone;          // when the matrix unit's process ends
 };
 
 // The cel engine: what it keeps from one control block to the next
