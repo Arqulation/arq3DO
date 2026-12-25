@@ -190,6 +190,7 @@ struct Tdo {
 	uint32_t picture[TDO_MAX_WIDTH * TDO_MAX_HEIGHT];
 	int16_t samples[TDO_MAX_SAMPLES * 2];
 	int sampleCount;
+	uint32_t listLogged;          // (the display list last logged)
 	// Given a line of text for each thing worth telling while testing; NULL: none
 	void (*log)(const char* text);
 };

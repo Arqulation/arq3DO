@@ -119,6 +119,11 @@ void videoLine(struct Tdo* t) {
 		v->running = t->madam.mctl & (MCTL_VIDEO | MCTL_CLUT);
 		v->next = madamDma(t, DMA_DISPLAY)[0];
 		v->left = 0;
+		if (t->log && (v->next ^ v->running << 31) != t->listLogged) {
+			t->listLogged = v->next ^ v->running << 31;
+			uint32_t const* const e = tdoRam(t, v->next);
+			tdoLog(t, "list at %06x, mctl %08x: %08x %08x %08x %08x", v->next, t->madam.mctl, e[0], e[1], e[2], e[3]);
+		}
 	}
 	if (v->line < LIST_LINE) {
 		return;
