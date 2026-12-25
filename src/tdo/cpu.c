@@ -43,6 +43,15 @@ static inline void busWrite(struct Tdo* t, uint32_t address, uint32_t value, int
 	tdoWrite(t, address & ~3u, value, mask);
 }
 
+static inline bool busAborted(struct Tdo* t) {
+	bool const aborted = t->abort;
+	t->abort = false;
+	if (aborted) {
+		tdoLog(t, "data abort");
+	}
+	return aborted;
+}
+
 static inline uint32_t busCode(struct Tdo* t, uint32_t address) {
 	return address < TDO_RAM_SIZE && t->plainRam ? t->ram[address >> 2] : tdoRead(t, address & ~3u);
 }
@@ -72,6 +81,7 @@ static inline uint32_t busFetch(struct Tdo* t, uint32_t address) {
 // CLIO's only line is the FIQ
 #define ARM_IRQ_LINE(t) false
 #define ARM_FIQ_LINE(t) clioFiqLine(t)
+#define ARM_ABORTED(t) busAborted(t)
 #define ARM_STEP_HOOK(t) ((void) 0)
 #define ARM_STEP_TRAP(t, pc) ((void) 0)
 #pragma GCC diagnostic push

@@ -80,7 +80,7 @@ struct TdoClio {
 	uint32_t expansion;           // EXPCTL
 	uint32_t transferCount;
 	uint32_t select;              // the expansion device picked
-	uint8_t poll[16];             // each device's interrupt enables
+	uint8_t poll;                 // the drive's interrupt enables
 	uint32_t seed;
 	uint32_t plain[0x100];        // the registers that only keep what is written, to 0x3FF
 	int64_t timerAt;
@@ -134,6 +134,7 @@ struct Tdo {
 	struct TdoVideo video;
 	struct TdoDrive drive;
 	bool overlay;                 // the ROM answers at address 0, until something is written there
+	bool abort;                   // the CPU's access is refused: it takes a data abort
 	bool plainRam;                // it doesn't, and the memory is set up as it is: 2 MB of DRAM, then the VRAM
 	uint32_t sampleClock;         // what is left over of the sound's clock
 	uint8_t nvram[TDO_NVRAM_SIZE];

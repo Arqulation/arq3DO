@@ -101,17 +101,21 @@ void clioTimers(struct Tdo* t) {
 
 // --- The expansion bus
 
+// Only the drive is on the bus. Nobody answers for the other numbers, and the CPU's access ends in a data abort:
+// the ROMs count the devices by catching it. 0x8F is everybody at once, which always answers.
+static bool nobody(struct Tdo* t) {
+	int const device = t->clio.select & 0x8F;
+	t->abort |= device && device != 0x8F;
+	return device;
+}
+
 static uint8_t poll(const struct Tdo* t) {
-	if (t->clio.select & 0x0F) {
-		// Nobody there: only the drive is on the bus
-		return POLL_MEDIA | POLL_STATUS | t->clio.poll[t->clio.select & 15];
-	}
-	return t->clio.poll[0] | (t->drive.statusReady ? POLL_STATUS : 0) | (driveHasData(t) ? POLL_DATA : 0) |
+	return t->clio.poll | (t->drive.statusReady ? POLL_STATUS : 0) | (driveHasData(t) ? POLL_DATA : 0) |
 		(t->drive.mediaChanged ? POLL_MEDIA : 0);
 }
 
 void clioDrive(struct Tdo* t) {
-	if ((t->drive.statusReady && (t->clio.poll[0] & 1)) || (driveHasData(t) && (t->clio.poll[0] & 2))) {
+	if ((t->drive.statusReady && (t->clio.poll & 1)) || (driveHasData(t) && (t->clio.poll & 2))) {
 		clioIrq(t, IRQ_EXPANSION);
 	}
 	if (driveHasData(t)) {
@@ -186,11 +190,11 @@ uint32_t clioRead(struct Tdo* t, uint32_t offset) {
 	case REG_SELECT:
 		return c->select;
 	case REG_POLL:
-		return poll(t);
+		return nobody(t) ? 0 : poll(t);
 	case REG_COMMAND:
-		return c->select & 0x0F ? 0 : driveStatus(t);
+		return nobody(t) ? 0 : driveStatus(t);
 	case REG_DATA:
-		return c->select & 0x0F ? 0 : driveData(t);
+		return nobody(t) ? 0 : driveData(t);
 	}
 	if (offset < sizeof(c->plain)) {
 		return c->plain[offset >> 2];
@@ -261,8 +265,8 @@ void clioWrite(struct Tdo* t, uint32_t offset, uint32_t value) {
 		c->select = value & 0xFF;
 		return;
 	case REG_POLL:
-		c->poll[c->select & 15] = value & 0x0F;
-		if (!(c->select & 0x0F)) {
+		if (!nobody(t)) {
+			c->poll = value & 0x0F;
 			if (value & POLL_MEDIA) {
 				t->drive.mediaChanged = false;
 			}
@@ -270,7 +274,7 @@ void clioWrite(struct Tdo* t, uint32_t offset, uint32_t value) {
 		}
 		return;
 	case REG_COMMAND:
-		if (!(c->select & 0x0F)) {
+		if (!nobody(t)) {
 			driveCommand(t, (uint8_t) value);
 		}
 		return;
