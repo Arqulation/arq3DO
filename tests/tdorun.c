@@ -2,11 +2,12 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
-// tdorun ROM [-d DISC] [-k KANJI-ROM] [-n FIELDS] [-s NAME.ppm] [-e EVERY] [-l] [-m RAM-DUMP] [-b BUTTONS,FROM,TO]
+// tdorun ROM [-d DISC] [-k KANJI-ROM] [-n FIELDS] [-s NAME.ppm] [-e EVERY] [-l] [-m RAM-DUMP] [-b BUTTONS,FROM,TO] [-a SOUND]
 // The machine without a frontend: runs so many fields and prints the picture's hash each time it changes.
 //   -e EVERY    a picture (NAME-FIELD.ppm) every so many fields; without it, one of the last field
 //   -l          the machine's log on stderr
 //   -p EVERY    where the CPU is, every so many fields
+//   -a SOUND    the sound: 44,100 Hz, 16-bit stereo, with no header
 //   -t          hashes the memory too at the end, and checks that a state halfway replays the same
 
 #include "tdo/tdo.h"
@@ -56,13 +57,13 @@ static bool loadRom(const char* path, uint32_t* rom, int* which) {
 }
 
 int main(int argc, char** argv) {
-	const char *disc = NULL, *kanji = NULL, *shot = NULL, *dump = NULL;
+	const char *disc = NULL, *kanji = NULL, *shot = NULL, *dump = NULL, *sound = NULL;
 	int fields = 600, every = 0, option;
 	bool replay = false;
 	uint32_t held = 0;
 	int sample = 0;
 	int from = 0, to = 0;
-	while ((option = getopt(argc, argv, "d:k:n:s:e:m:b:ltp:")) != -1) {
+	while ((option = getopt(argc, argv, "d:k:n:s:e:m:b:ltp:a:")) != -1) {
 		switch (option) {
 		case 'd': disc = optarg; break;
 		case 'k': kanji = optarg; break;
@@ -73,6 +74,7 @@ int main(int argc, char** argv) {
 		case 'b': sscanf(optarg, "%x,%d,%d", &held, &from, &to); break;
 		case 'l': t.log = toStderr; break;
 		case 'p': sample = atoi(optarg); break;
+		case 'a': sound = optarg; break;
 		case 't': replay = true; break;
 		default: return 2;
 		}
@@ -92,6 +94,7 @@ int main(int argc, char** argv) {
 	tdoPower(&t);
 	uint8_t* const state = malloc(tdoStateSize());
 	uint32_t last = 0, all = 0, allFromHalf = 0;
+	FILE* const pcm = sound ? fopen(sound, "wb") : NULL;
 	clock_t const start = clock();
 	for (int pass = 0; pass < (replay ? 2 : 1); pass++) {
 		for (int i = pass ? fields / 2 : 0; i < fields; i++) {
@@ -103,6 +106,10 @@ int main(int argc, char** argv) {
 			tdoRunField(&t);
 			uint32_t const hash = (uint32_t) crc32(0, (const uint8_t*) t.picture, tdoWidth(&t) * tdoHeight(&t) * 4);
 			all = (uint32_t) crc32(all, (const uint8_t*) &hash, 4);
+			all = (uint32_t) crc32(all, (const uint8_t*) t.samples, t.sampleCount * 4);
+			if (pcm && !pass) {
+				fwrite(t.samples, 4, t.sampleCount, pcm);
+			}
 			if (hash != last && !pass) {
 				printf("field %5d  %08x  pc %08x\n", i, hash, t.cpu.r[15] - 4);
 			}
@@ -127,6 +134,9 @@ int main(int argc, char** argv) {
 				all = 0;
 			}
 		}
+	}
+	if (pcm) {
+		fclose(pcm);
 	}
 	if (shot && !every) {
 		picture(shot);

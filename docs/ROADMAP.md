@@ -5,16 +5,12 @@ matrix unit), CLIO (interrupts, timers, the expansion bus, the sound DSP), AMY (
 counts everything, and nothing the player's machine does shows in the results. The 3DO M2 is different hardware
 and isn't planned.
 
-1. **The console's own screens.** (nearly done)
-   - Two of the three ROMs tried reach their screens without a disc. The third waits for the sound DSP to take a
-     value, so it comes with milestone 3.
+1. **The console's own screens.** (done)
+   - The three ROMs tried reach their screens without a disc.
    - Discs start: the ROM checks the disc, restarts, and loads the disc's own system, which runs.
-   - Left: the ROMs time six fields of the picture to tell NTSC from PAL, measure twice too long, and take an NTSC
-     console for a PAL one.
 2. **Cels and the matrix unit.** (started: src/tdo/cel.c has every source format, scaled and turned shapes
-   and the pixel processor; the matrix unit is missing) Every source format, packed and not; the pixel processor; the corner engine's
-   stretched and warped drawing; clipping; the matrix multiplies. First games in play.
-3. **Sound, controllers, saves.** The DSP and its DMA channels, CD audio, the player bus as it really is, NVRAM
+   and the pixel processor; the matrix unit is missing) Clipping, the matrix multiplies. First games in play.
+3. **Sound, controllers, saves.** (started: src/tdo/dsp.c has the DSP and its DMA channels) CD audio, the player bus as it really is, NVRAM
    files, disc changes for games on more than one disc, the other pads.
 4. **Timing.** What each access costs, the bus shared between the ARM, cels, display and DMA; aborts for memory
    a program may not touch; interpolation in AMY. Then the whole library.
@@ -27,6 +23,10 @@ Each of these is a guess in the code, marked there, until a manual or a test set
 
 - What an access costs the ARM: a cycle, two for a jump, eight for the ROM. The ROMs' delay loops suggest that
   the ROM is much slower.
+- One ROM takes the console for a PAL one, by timing six fields. The interrupts come on time; its task gets to run
+  107 ms late, because the driver copies a file out of the ROM byte by byte and can't be interrupted. So this
+  hangs on what accesses cost.
+- What dsp.c lists at its top: carry after a subtraction, the semaphore's lowest bits, how long instructions take.
 - The line the display list starts at (5), and so which lines are shown.
 - What cel.c lists at its top: words left out of a control block, which pixels a shape covers, the clipping flags.
 - What a result of black is written as when the control block doesn't ask for black (now the lowest bit of red).
