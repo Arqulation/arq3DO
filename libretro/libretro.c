@@ -1,0 +1,262 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "libretro.h"
+#include "disc.h"
+#include "files.h"
+#include "options.h"
+#include "tdo/tdo.h"
+
+#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+static retro_environment_t environ_cb;
+static retro_video_refresh_t video_cb;
+static retro_audio_sample_batch_t audio_batch_cb;
+static retro_input_poll_t input_poll_cb;
+static retro_input_state_t input_state_cb;
+static retro_log_printf_t logger;
+
+static struct Tdo tdo;
+static bool loaded;
+
+// --- The options
+
+static struct retro_core_option_v2_definition optionDefinitions[] = {
+	{ "arq_3do_bios", "Console", NULL,
+		"Whose console it is, by its ROM in the system folder. Auto takes the first one found, in this order. Applies on Restart.",
+		NULL, "system", { { "auto", "Auto" }, { "fz10", "Panasonic FZ-10" }, { "fz1", "Panasonic FZ-1" }, { "goldstar", "Goldstar GDO-101M" },
+			{ "try", "Sanyo TRY (Japan)" }, { "fz1j", "Panasonic FZ-1 (Japan)" }, { "fz10j", "Panasonic FZ-10 (Japan)" },
+			{ "fz10e", "Panasonic FZ-10 (Europe)" }, { "fz1e", "Panasonic FZ-1 (Europe)" }, { NULL, NULL } }, "auto" },
+	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
+};
+static struct retro_core_option_v2_category categories[] = {
+	{ "system", "System", "The console." },
+	{ NULL, NULL, NULL },
+};
+static struct retro_core_options_v2 options = { categories, optionDefinitions };
+
+// --- Input
+
+static const struct {
+	unsigned id;
+	uint32_t button;
+	const char* name;
+} buttons[] = {
+	{ RETRO_DEVICE_ID_JOYPAD_UP, TDO_UP, "Up" }, { RETRO_DEVICE_ID_JOYPAD_DOWN, TDO_DOWN, "Down" },
+	{ RETRO_DEVICE_ID_JOYPAD_LEFT, TDO_LEFT, "Left" }, { RETRO_DEVICE_ID_JOYPAD_RIGHT, TDO_RIGHT, "Right" },
+	{ RETRO_DEVICE_ID_JOYPAD_Y, TDO_A, "A" }, { RETRO_DEVICE_ID_JOYPAD_B, TDO_B, "B" }, { RETRO_DEVICE_ID_JOYPAD_A, TDO_C, "C" },
+	{ RETRO_DEVICE_ID_JOYPAD_L, TDO_L, "Left Shift" }, { RETRO_DEVICE_ID_JOYPAD_R, TDO_R, "Right Shift" },
+	{ RETRO_DEVICE_ID_JOYPAD_START, TDO_PLAY, "P (Play/Pause)" }, { RETRO_DEVICE_ID_JOYPAD_SELECT, TDO_STOP, "X (Stop)" },
+};
+enum { BUTTONS = sizeof(buttons) / sizeof(*buttons), PADS = 2 };
+
+static void giveDescriptors(void) {
+	static struct retro_input_descriptor d[PADS * BUTTONS + 1];
+	for (int i = 0; i < PADS * BUTTONS; i++) {
+		d[i] = (struct retro_input_descriptor) { i / BUTTONS, RETRO_DEVICE_JOYPAD, 0, buttons[i % BUTTONS].id, buttons[i % BUTTONS].name };
+	}
+	environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, d);
+}
+
+static void readInput(void) {
+	tdo.padCount = PADS;
+	for (int pad = 0; pad < PADS; pad++) {
+		tdo.pads[pad] = 0;
+		for (int i = 0; i < BUTTONS; i++) {
+			tdo.pads[pad] |= input_state_cb(pad, RETRO_DEVICE_JOYPAD, 0, buttons[i].id) ? buttons[i].button : 0;
+		}
+	}
+}
+
+// --- The frontend
+
+void retro_set_environment(retro_environment_t cb) {
+	environ_cb = cb;
+	bool noGame = true;           // (a 3DO without a disc has its own screens)
+	cb(RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME, &noGame);
+	arqVfsSetup(cb);
+	optionsGive(cb, &options);
+	struct retro_log_callback log;
+	logger = cb(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log) ? log.log : NULL;
+}
+
+void retro_set_video_refresh(retro_video_refresh_t cb) { video_cb = cb; }
+void retro_set_audio_sample(retro_audio_sample_t cb) { (void) cb; }
+void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb) { audio_batch_cb = cb; }
+void retro_set_input_poll(retro_input_poll_t cb) { input_poll_cb = cb; }
+void retro_set_input_state(retro_input_state_t cb) { input_state_cb = cb; }
+void retro_init(void) {}
+void retro_deinit(void) {}
+unsigned retro_api_version(void) { return RETRO_API_VERSION; }
+void retro_set_controller_port_device(unsigned port, unsigned device) { (void) port, (void) device; }
+
+void retro_get_system_info(struct retro_system_info* info) {
+	memset(info, 0, sizeof(*info));
+	info->library_name = "arq3DO";
+	info->library_version = "0.1";
+	info->valid_extensions = "chd|cue|iso|m3u|zip|7z";
+	info->need_fullpath = true;
+	info->block_extract = true;
+}
+
+void retro_get_system_av_info(struct retro_system_av_info* info) {
+	memset(info, 0, sizeof(*info));
+	info->geometry.base_width = tdoWidth(&tdo);
+	info->geometry.base_height = tdoHeight(&tdo);
+	info->geometry.max_width = TDO_MAX_WIDTH;
+	info->geometry.max_height = TDO_MAX_HEIGHT;
+	info->geometry.aspect_ratio = 4.0f / 3.0f;
+	info->timing.fps = tdoFieldRate(&tdo);
+	info->timing.sample_rate = TDO_SAMPLE_RATE;
+}
+
+unsigned retro_get_region(void) { return tdo.pal ? RETRO_REGION_PAL : RETRO_REGION_NTSC; }
+
+void retro_run(void) {
+	input_poll_cb();
+	bool updated = false;
+	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
+		optionsRefresh(environ_cb);
+	}
+	readInput();
+	tdoRunField(&tdo);
+	audio_batch_cb(tdo.samples, tdo.sampleCount);
+	video_cb(tdo.picture, tdoWidth(&tdo), tdoHeight(&tdo), tdoWidth(&tdo) * sizeof(uint32_t));
+}
+
+// --- The ROMs, by their contents whatever the files are called
+
+// The characters' ROM, which the Japanese consoles have beside their own
+static const uint32_t kanjiRoms[] = { 0x45F478B1, 0xFF7393DE };
+
+static uint8_t* readRom(const char* path, size_t* size) {
+	struct stat about;
+	bool const fits = !stat(path, &about) && S_ISREG(about.st_mode) && about.st_size == TDO_ROM_SIZE;
+	return fits ? arqReadFile(path, size) : NULL;
+}
+
+// Looks at every file of a ROM's size in the system folder and its "3do" folder. Finds the console wanted, or
+// the first of tdoRoms that is there; -1 when none is.
+static int findRoms(const char* wanted) {
+	const char* folder = NULL;
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &folder) || !folder) {
+		return -1;
+	}
+	int best = -1;
+	tdo.hasKanji = false;
+	static const char* const within[] = { "", "/3do" };
+	for (int w = 0; w < 2; w++) {
+		char path[4096];
+		snprintf(path, sizeof(path), "%s%s", folder, within[w]);
+		DIR* const files = opendir(path);
+		for (const struct dirent* e; files && (e = readdir(files));) {
+			if (snprintf(path, sizeof(path), "%s%s/%s", folder, within[w], e->d_name) >= (int) sizeof(path)) {
+				continue;
+			}
+			size_t size = 0;
+			uint8_t* const data = readRom(path, &size);
+			int const which = data ? tdoRomFind(data, size) : -1;
+			if (which >= 0 && (best < 0 || which < best) && (!strcmp(wanted, "auto") || !strcmp(wanted, tdoRoms[which].key))) {
+				best = which;
+				tdoSetRom(tdo.rom, data, size);
+			}
+			for (unsigned i = 0; data && i < sizeof(kanjiRoms) / sizeof(*kanjiRoms) && !tdo.hasKanji; i++) {
+				if (tdoRomCrc(data, size) == kanjiRoms[i]) {
+					tdo.hasKanji = true;
+					tdoSetRom(tdo.kanji, data, size);
+				}
+			}
+			free(data);
+		}
+		if (files) {
+			closedir(files);
+		}
+	}
+	return best;
+}
+
+static const struct TdoRom* usualRom(const char* wanted) {
+	for (int i = 0; i < tdoRomCount; i++) {
+		if (!strcmp(tdoRoms[i].key, wanted)) {
+			return &tdoRoms[i];
+		}
+	}
+	return &tdoRoms[0];
+}
+
+bool retro_load_game(const struct retro_game_info* game) {
+	enum retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
+	if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)) {
+		return false;
+	}
+	optionsRefresh(environ_cb);
+	const char* const option = optionValue(environ_cb, "arq_3do_bios");
+	const char* const wanted = option ? option : "auto";
+	int const rom = findRoms(wanted);
+	if (rom < 0) {
+		arqLoadError(environ_cb, logger, "arq3DO", "the %s's ROM (%s) isn't in the system folder", usualRom(wanted)->name, usualRom(wanted)->file);
+		return false;
+	}
+	if (logger) {
+		logger(RETRO_LOG_INFO, "arq3DO: %s\n", tdoRoms[rom].name);
+	}
+	if (tdoRoms[rom].kanji && !tdo.hasKanji) {
+		arqLoadError(environ_cb, logger, "arq3DO", "without the characters' ROM (panafz1j-kanji.bin), Japanese text is missing");
+	}
+	tdo.pal = tdoRoms[rom].pal;
+	if (game && game->path && !(tdo.disc = discOpen(game->path))) {
+		arqLoadError(environ_cb, logger, "arq3DO", "the disc can't be read");
+		return false;
+	}
+	tdoPower(&tdo);
+	loaded = true;
+	giveDescriptors();
+	return true;
+}
+
+bool retro_load_game_special(unsigned type, const struct retro_game_info* info, size_t num) {
+	(void) type, (void) info, (void) num;
+	return false;
+}
+
+void retro_unload_game(void) {
+	if (tdo.disc) {
+		discClose(tdo.disc);
+		tdo.disc = NULL;
+	}
+	loaded = false;
+}
+
+// (The battery keeps the NVRAM)
+void retro_reset(void) {
+	uint8_t kept[TDO_NVRAM_SIZE];
+	memcpy(kept, tdo.nvram, sizeof(kept));
+	tdoPower(&tdo);
+	memcpy(tdo.nvram, kept, sizeof(kept));
+}
+
+size_t retro_serialize_size(void) { return tdoStateSize(); }
+
+bool retro_serialize(void* data, size_t size) {
+	if (!loaded || size < tdoStateSize()) {
+		return false;
+	}
+	tdoSaveState(&tdo, data);
+	return true;
+}
+
+bool retro_unserialize(const void* data, size_t size) { return loaded && tdoLoadState(&tdo, data, size); }
+
+void retro_cheat_reset(void) {}
+void retro_cheat_set(unsigned index, bool enabled, const char* code) { (void) index, (void) enabled, (void) code; }
+
+void* retro_get_memory_data(unsigned id) {
+	return !loaded ? NULL : id == RETRO_MEMORY_SAVE_RAM ? (void*) tdo.nvram : id == RETRO_MEMORY_SYSTEM_RAM ? (void*) tdo.ram : NULL;
+}
+size_t retro_get_memory_size(unsigned id) {
+	return !loaded ? 0 : id == RETRO_MEMORY_SAVE_RAM ? TDO_NVRAM_SIZE : id == RETRO_MEMORY_SYSTEM_RAM ? TDO_DRAM_SIZE : 0;
+}

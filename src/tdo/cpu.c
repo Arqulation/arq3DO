@@ -1,0 +1,101 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+
+// The ARM60 at 12.5 MHz, in big-endian order. The CPU is Arqulators' (cpu/arm) as an ARMv3; here are its
+// bus and what each access costs.
+//
+// The costs are a first guess, for milestone 4 to replace with the manual's and measurements: a cycle for
+// an access that follows on from the last, two for one that doesn't, eight for a word of the byte-wide ROM.
+
+#include "tdo.h"
+
+#include <string.h>
+
+enum { CYCLE = 2, COST_NEXT = CYCLE, COST_OTHER = 2 * CYCLE, COST_ROM = 8 * CYCLE };
+
+static inline int cost(uint32_t address, bool seq) {
+	return address >= 0x03000000 && address < 0x03200000 ? COST_ROM : seq ? COST_NEXT : COST_OTHER;
+}
+
+static inline uint32_t rotate(uint32_t v, unsigned by) { return by ? v >> by | v << (32 - by) : v; }
+
+static inline uint32_t busRead(struct Tdo* t, uint32_t address, int size, bool seq) {
+	t->cpu.time += cost(address, seq);
+	uint32_t const word = address < TDO_RAM_SIZE && !t->overlay ? t->ram[address >> 2] : tdoRead(t, address & ~3u);
+	// A word from an address between words comes rotated; a byte is the one the address names, the top one first
+	return size == 4 ? rotate(word, (address & 3) * 8) : word >> (24 - (address & 3) * 8) & 0xFF;
+}
+
+static inline void busWrite(struct Tdo* t, uint32_t address, uint32_t value, int size, bool seq) {
+	t->cpu.time += cost(address, seq);
+	uint32_t mask = 0xFFFFFFFF;
+	if (size == 1) {
+		// The byte is on all four lanes
+		value = (value & 0xFF) * 0x01010101;
+		mask = 0xFF000000 >> (address & 3) * 8;
+	}
+	if (address < TDO_RAM_SIZE && !t->overlay) {
+		uint32_t* const word = &t->ram[address >> 2];
+		*word = (*word & ~mask) | (value & mask);
+		return;
+	}
+	tdoWrite(t, address & ~3u, value, mask);
+}
+
+static inline uint32_t busCode(struct Tdo* t, uint32_t address) {
+	return address < TDO_RAM_SIZE && !t->overlay ? t->ram[address >> 2] : tdoRead(t, address & ~3u);
+}
+
+static inline uint32_t busFetch(struct Tdo* t, uint32_t address) {
+	t->cpu.time += cost(address, t->cpu.fetchSeq);
+	t->cpu.fetchSeq = true;
+	return busCode(t, address);
+}
+
+#define ARM(name) arm60_##name
+#define ARM_V3 1
+#define ARM_FIQ 1
+#define ARM_CTX struct Tdo*
+#define ARM_CPU_TYPE struct TdoCpu
+#define ARM_CPU(t) (&(t)->cpu)
+#define ARM_READ busRead
+#define ARM_WRITE busWrite
+#define ARM_FETCH(t, address, thumb) busFetch(t, address)
+#define ARM_IDLE(t) ((void) ((t)->cpu.time += CYCLE))
+#define ARM_CODE16(t, address) 0
+#define ARM_CODE32(t, address) busCode(t, address)
+#define ARM_JUMPED(t, pc) ((void) (pc))
+#define ARM_FETCH_NEEDED(t, pc, thumb) true
+#define ARM_BLOCK_ADDRESS(t, address) ((address) & ~3u)
+#define ARM_IRQ_TAKEN(t, pc) ((void) 0)
+// CLIO's only line is the FIQ
+#define ARM_IRQ_LINE(t) false
+#define ARM_FIQ_LINE(t) clioFiqLine(t)
+#define ARM_STEP_HOOK(t) ((void) 0)
+#define ARM_STEP_TRAP(t, pc) ((void) 0)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "arm-psr.inc"
+#include "arm-flags.inc"
+#include "arm-decode.inc"
+#include "arm-step.inc"
+#include "arm-run.inc"
+#pragma GCC diagnostic pop
+
+void cpuReset(struct Tdo* t) {
+	struct TdoCpu* const cpu = &t->cpu;
+	memset(cpu, 0, sizeof(*cpu));
+	cpu->mode = MODE_SUPERVISOR;
+	cpu->cpsr = MODE_SUPERVISOR | PSR_I | PSR_F;
+	cpu->r[15] = 0;
+	arm60_stepReload(t);
+}
+
+void cpuLoaded(struct Tdo* t) { arm60_Loaded(t); }
+
+void cpuRun(struct Tdo* t) {
+	while (t->cpu.time < t->deadline) {
+		arm60_step(t);
+	}
+}

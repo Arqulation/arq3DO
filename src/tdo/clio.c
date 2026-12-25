@@ -1,0 +1,286 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+
+// CLIO: interrupts, the sixteen timers, the beam's position, the expansion bus the drive is on, and the
+// sound DSP (milestone 3; until then its registers read 0).
+//
+// What the registers do is from MAME 0.289's notes and from what the consoles' own ROMs do with them; the
+// comments say where something was worked out here.
+
+#include "tdo.h"
+
+#include <string.h>
+
+enum {
+	REG_REVISION = 0x00,
+	REG_VINT0 = 0x08,
+	REG_VINT1 = 0x0C,
+	REG_CSTAT = 0x28,
+	REG_WATCHDOG = 0x2C,
+	REG_HCNT = 0x30,
+	REG_VCNT = 0x34,
+	REG_SEED = 0x38,
+	REG_RANDOM = 0x3C,
+	REG_IRQ0 = 0x40,              // set, then clear, as all the pairs are
+	REG_IRQ0_ENABLE = 0x48,
+	REG_IRQ1 = 0x60,
+	REG_IRQ1_ENABLE = 0x68,
+	REG_ADBIO = 0x84,
+	REG_TIMERS = 0x100,           // to 0x17F: a counter and its reload, sixteen times
+	REG_TIMER_CONTROL = 0x200,    // set and clear for timers 0-7, then for 8-15
+	REG_SLACK = 0x220,
+	REG_DMA_SET = 0x304,
+	REG_DMA_CLEAR = 0x308,
+	REG_EXPANSION_SET = 0x400,
+	REG_EXPANSION_CLEAR = 0x404,
+	REG_TRANSFER_COUNT = 0x40C,
+	REG_SELECT = 0x500,           // to 0x53F, and so are the next three
+	REG_POLL = 0x540,
+	REG_COMMAND = 0x580,
+	REG_DATA = 0x5C0,
+};
+
+// The expansion bus's control bits
+enum { EXPANSION_ARM = 0x80, EXPANSION_BUSY = 0x400, EXPANSION_DMA = 0x800, EXPANSION_WRITABLE = 0xCA80 };
+enum { DMA_ENABLE_EXPANSION = 1 << 20 };
+// A device's poll register: three interrupt enables, and what they are for
+enum { POLL_STATUS = 0x10, POLL_DATA = 0x20, POLL_MEDIA = 0x80 };
+
+enum { TIMER_ON = 1, TIMER_RELOAD = 2, TIMER_CASCADE = 4 };
+
+// The timers' tick is the slack register's count and 64 more, at 25 MHz: the 336 the ROMs write there makes
+// it 16 us exactly.
+static int64_t tick(const struct Tdo* t) { return t->clio.slack + 64; }
+
+void clioReset(struct Tdo* t) {
+	t->clio.cstat = 1;            // (the reset was the power coming on)
+	t->clio.vint[0] = t->clio.vint[1] = 0x7FF;
+	t->clio.slack = 336;
+	t->clio.expansion = EXPANSION_ARM;
+	t->clio.timerAt = tick(t);
+}
+
+// The second set's requests are one of the first set's
+static void second(struct Tdo* t) {
+	if (t->clio.irq[1] & t->clio.irqEnable[1]) {
+		t->clio.irq[0] |= 1u << IRQ_SECOND;
+	} else {
+		t->clio.irq[0] &= ~(1u << IRQ_SECOND);
+	}
+}
+
+void clioIrq(struct Tdo* t, enum TdoIrq irq) {
+	t->clio.irq[irq >> 5] |= 1u << (irq & 31);
+	second(t);
+}
+
+void clioTimers(struct Tdo* t) {
+	struct TdoClio* const c = &t->clio;
+	bool carry = false;           // the timer before went past 0 in this tick
+	for (int i = 0; i < 16; i++) {
+		unsigned const control = c->timerControl >> i * 4 & 15;
+		bool const counts = (control & TIMER_ON) && (!(control & TIMER_CASCADE) || carry);
+		carry = false;
+		if (!counts || c->timer[i]--) {
+			continue;
+		}
+		carry = true;
+		if (control & TIMER_RELOAD) {
+			c->timer[i] = c->reload[i];
+		} else {
+			c->timerControl &= ~((uint64_t) TIMER_ON << i * 4);
+		}
+		// Only the odd ones have an interrupt
+		if (i & 1) {
+			clioIrq(t, IRQ_TIMER1 - (i >> 1));
+		}
+	}
+	c->timerAt += tick(t);
+}
+
+// --- The expansion bus
+
+static uint8_t poll(const struct Tdo* t) {
+	if (t->clio.select & 0x0F) {
+		// Nobody there: only the drive is on the bus
+		return POLL_MEDIA | POLL_STATUS | t->clio.poll[t->clio.select & 15];
+	}
+	return t->clio.poll[0] | (t->drive.statusReady ? POLL_STATUS : 0) | (driveHasData(t) ? POLL_DATA : 0) |
+		(t->drive.mediaChanged ? POLL_MEDIA : 0);
+}
+
+void clioDrive(struct Tdo* t) {
+	if ((t->drive.statusReady && (t->clio.poll[0] & 1)) || (driveHasData(t) && (t->clio.poll[0] & 2))) {
+		clioIrq(t, IRQ_EXPANSION);
+	}
+	if (driveHasData(t)) {
+		madamExpansionStart(t);
+	}
+}
+
+static void expansionDma(struct Tdo* t) {
+	if ((t->clio.dmaEnable & DMA_ENABLE_EXPANSION) && (t->clio.expansion & EXPANSION_DMA)) {
+		t->clio.expansion = (t->clio.expansion & ~EXPANSION_ARM) | EXPANSION_BUSY;
+		madamExpansionStart(t);
+	} else {
+		t->clio.expansion = (t->clio.expansion & ~EXPANSION_BUSY) | EXPANSION_ARM;
+		t->madam.expansionAt = TDO_NEVER;
+	}
+}
+
+// --- Registers
+
+static uint32_t changed(uint32_t old, uint32_t bits, bool clear) { return clear ? old & ~bits : old | bits; }
+
+// A step of a 16-bit shift register, for the random numbers (what the chip's is isn't known)
+static uint32_t shuffle(uint32_t v) {
+	v = v ? v : 0x0FFF0FFF;
+	v ^= v << 13;
+	v ^= v >> 17;
+	return v ^ v << 5;
+}
+
+uint32_t clioRead(struct Tdo* t, uint32_t offset) {
+	struct TdoClio* const c = &t->clio;
+	if (offset >= REG_TIMERS && offset < REG_TIMERS + 0x80) {
+		int const i = (offset - REG_TIMERS) >> 3;
+		return offset & 4 ? c->reload[i] : c->timer[i];
+	}
+	switch (offset >= REG_SELECT && offset < REG_DATA + 0x40 ? offset & ~0x3Fu : offset) {
+	case REG_REVISION:
+		return 0x02020000;
+	case REG_CSTAT:
+		return c->cstat;
+	case REG_HCNT:
+		return (uint32_t) (t->cpu.time > t->video.lineAt ? 0 : 1600 - (t->video.lineAt - t->cpu.time)) / 2;
+	case REG_VCNT:
+		return (uint32_t) t->video.field << 11 | t->video.line;
+	case REG_SEED:
+		return c->seed;
+	case REG_RANDOM:
+		return (c->seed = shuffle(c->seed)) & 0xFFFF;
+	case REG_IRQ0: case REG_IRQ0 + 4:
+		return c->irq[0];
+	case REG_IRQ0_ENABLE: case REG_IRQ0_ENABLE + 4:
+		// (The second set is always let through)
+		return c->irqEnable[0] | 1u << IRQ_SECOND;
+	case REG_IRQ1: case REG_IRQ1 + 4:
+		return c->irq[1];
+	case REG_IRQ1_ENABLE: case REG_IRQ1_ENABLE + 4:
+		return c->irqEnable[1];
+	case REG_ADBIO:
+		return c->adbio;
+	case REG_TIMER_CONTROL: case REG_TIMER_CONTROL + 4:
+		return (uint32_t) c->timerControl;
+	case REG_TIMER_CONTROL + 8: case REG_TIMER_CONTROL + 12:
+		return (uint32_t) (c->timerControl >> 32);
+	case REG_SLACK:
+		return c->slack;
+	case REG_DMA_SET: case REG_DMA_CLEAR:
+		return c->dmaEnable;
+	case REG_EXPANSION_SET: case REG_EXPANSION_CLEAR:
+		return c->expansion;
+	case REG_TRANSFER_COUNT:
+		return c->transferCount;
+	case REG_SELECT:
+		return c->select;
+	case REG_POLL:
+		return poll(t);
+	case REG_COMMAND:
+		return c->select & 0x0F ? 0 : driveStatus(t);
+	case REG_DATA:
+		return c->select & 0x0F ? 0 : driveData(t);
+	}
+	if (offset < sizeof(c->plain)) {
+		return c->plain[offset >> 2];
+	}
+	tdoLog(t, "clio read %04x", offset);
+	return 0;
+}
+
+void clioWrite(struct Tdo* t, uint32_t offset, uint32_t value) {
+	struct TdoClio* const c = &t->clio;
+	bool const clear = offset & 4;
+	if (offset >= REG_TIMERS && offset < REG_TIMERS + 0x80) {
+		int const i = (offset - REG_TIMERS) >> 3;
+		*(offset & 4 ? &c->reload[i] : &c->timer[i]) = (uint16_t) value;
+		return;
+	}
+	switch (offset >= REG_SELECT && offset < REG_DATA + 0x40 ? offset & ~0x3Fu : offset) {
+	case REG_VINT0: case REG_VINT1:
+		tdoLog(t, "vint%d = %08x", offset == REG_VINT1, value);
+		c->vint[offset == REG_VINT1] = value;
+		return;
+	case REG_CSTAT:
+		c->cstat = value;
+		return;
+	case REG_WATCHDOG:
+		return;
+	case REG_SEED:
+		c->seed = value & 0x0FFF0FFF;
+		return;
+	case REG_IRQ0: case REG_IRQ0 + 4:
+		c->irq[0] = changed(c->irq[0], value, clear);
+		break;
+	case REG_IRQ0_ENABLE: case REG_IRQ0_ENABLE + 4:
+		c->irqEnable[0] = changed(c->irqEnable[0], value, clear);
+		break;
+	case REG_IRQ1: case REG_IRQ1 + 4:
+		c->irq[1] = changed(c->irq[1], value, clear);
+		break;
+	case REG_IRQ1_ENABLE: case REG_IRQ1_ENABLE + 4:
+		c->irqEnable[1] = changed(c->irqEnable[1], value, clear);
+		break;
+	case REG_ADBIO:
+		// The top half of the byte says which of the bottom half's lines CLIO drives
+		c->adbio = value & 0xFF;
+		return;
+	case REG_TIMER_CONTROL: case REG_TIMER_CONTROL + 4: case REG_TIMER_CONTROL + 8: case REG_TIMER_CONTROL + 12: {
+		uint64_t const bits = (uint64_t) value << (offset & 8 ? 32 : 0);
+		c->timerControl = clear ? c->timerControl & ~bits : c->timerControl | bits;
+		return;
+	}
+	case REG_SLACK:
+		tdoLog(t, "slack = %u", value);
+		c->slack = value & 0x7FF;
+		return;
+	case REG_DMA_SET: case REG_DMA_CLEAR:
+		// (The clear is the one with bit 2 clear here)
+		c->dmaEnable = changed(c->dmaEnable, value, offset == REG_DMA_CLEAR);
+		expansionDma(t);
+		return;
+	case REG_EXPANSION_SET: case REG_EXPANSION_CLEAR:
+		c->expansion = changed(c->expansion, value & EXPANSION_WRITABLE, clear);
+		expansionDma(t);
+		return;
+	case REG_TRANSFER_COUNT:
+		c->transferCount = value;
+		return;
+	case REG_SELECT:
+		c->select = value & 0xFF;
+		return;
+	case REG_POLL:
+		c->poll[c->select & 15] = value & 0x0F;
+		if (!(c->select & 0x0F)) {
+			if (value & POLL_MEDIA) {
+				t->drive.mediaChanged = false;
+			}
+			clioDrive(t);
+		}
+		return;
+	case REG_COMMAND:
+		if (!(c->select & 0x0F)) {
+			driveCommand(t, (uint8_t) value);
+		}
+		return;
+	default:
+		if (offset < sizeof(c->plain)) {
+			c->plain[offset >> 2] = value;
+		} else if (offset < 0x1800) {
+			tdoLog(t, "clio write %04x = %08x", offset, value);
+		}
+		return;
+	}
+	second(t);
+}

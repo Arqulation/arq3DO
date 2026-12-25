@@ -1,0 +1,137 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+
+// tdorun ROM [-d DISC] [-k KANJI-ROM] [-n FIELDS] [-s NAME.ppm] [-e EVERY] [-l] [-m RAM-DUMP] [-b BUTTONS,FROM,TO]
+// The machine without a frontend: runs so many fields and prints the picture's hash each time it changes.
+//   -e EVERY    a picture (NAME-FIELD.ppm) every so many fields; without it, one of the last field
+//   -l          the machine's log on stderr
+//   -t          hashes the memory too at the end, and checks that a state halfway replays the same
+
+#include "tdo/tdo.h"
+#include "disc.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include <zlib.h>
+
+static struct Tdo t;
+
+static void toStderr(const char* text) { fprintf(stderr, "%s\n", text); }
+
+static void picture(const char* name) {
+	FILE* const f = fopen(name, "wb");
+	if (!f) {
+		return;
+	}
+	int const count = tdoWidth(&t) * tdoHeight(&t);
+	fprintf(f, "P6\n%d %d\n255\n", tdoWidth(&t), tdoHeight(&t));
+	for (int i = 0; i < count; i++) {
+		uint32_t const dot = t.picture[i];
+		fwrite((const uint8_t[]) { (uint8_t) (dot >> 16), (uint8_t) (dot >> 8), (uint8_t) dot }, 1, 3, f);
+	}
+	fclose(f);
+}
+
+static bool loadRom(const char* path, uint32_t* rom, int* which) {
+	static uint8_t data[TDO_ROM_SIZE + 1];
+	FILE* const f = fopen(path, "rb");
+	size_t const size = f ? fread(data, 1, sizeof(data), f) : 0;
+	if (f) {
+		fclose(f);
+	}
+	if (!size || size > TDO_ROM_SIZE) {
+		fprintf(stderr, "%s: not a ROM\n", path);
+		return false;
+	}
+	if (which) {
+		*which = tdoRomFind(data, size);
+	}
+	tdoSetRom(rom, data, size);
+	return true;
+}
+
+int main(int argc, char** argv) {
+	const char *disc = NULL, *kanji = NULL, *shot = NULL, *dump = NULL;
+	int fields = 600, every = 0, option;
+	bool replay = false;
+	uint32_t held = 0;
+	int from = 0, to = 0;
+	while ((option = getopt(argc, argv, "d:k:n:s:e:m:b:lt")) != -1) {
+		switch (option) {
+		case 'd': disc = optarg; break;
+		case 'k': kanji = optarg; break;
+		case 'n': fields = atoi(optarg); break;
+		case 's': shot = optarg; break;
+		case 'e': every = atoi(optarg); break;
+		case 'm': dump = optarg; break;
+		case 'b': sscanf(optarg, "%x,%d,%d", &held, &from, &to); break;
+		case 'l': t.log = toStderr; break;
+		case 't': replay = true; break;
+		default: return 2;
+		}
+	}
+	int which = -1;
+	if (optind >= argc || !loadRom(argv[optind], t.rom, &which) || (kanji && !loadRom(kanji, t.kanji, NULL))) {
+		return 2;
+	}
+	printf("ROM: %s\n", which >= 0 ? tdoRoms[which].name : "not one of the known ones");
+	t.pal = which >= 0 && tdoRoms[which].pal;
+	t.hasKanji = kanji;
+	if (disc && !(t.disc = discOpen(disc))) {
+		fprintf(stderr, "%s: not a disc\n", disc);
+		return 2;
+	}
+	t.padCount = 1;
+	tdoPower(&t);
+	uint8_t* const state = malloc(tdoStateSize());
+	uint32_t last = 0, all = 0, allFromHalf = 0;
+	clock_t const start = clock();
+	for (int pass = 0; pass < (replay ? 2 : 1); pass++) {
+		for (int i = pass ? fields / 2 : 0; i < fields; i++) {
+			if (i == fields / 2 && !pass) {
+				tdoSaveState(&t, state);
+				allFromHalf = all = 0;
+			}
+			t.pads[0] = i >= from && i < to ? held : 0;
+			tdoRunField(&t);
+			uint32_t const hash = (uint32_t) crc32(0, (const uint8_t*) t.picture, tdoWidth(&t) * tdoHeight(&t) * 4);
+			all = (uint32_t) crc32(all, (const uint8_t*) &hash, 4);
+			if (hash != last && !pass) {
+				printf("field %5d  %08x  pc %08x\n", i, hash, t.cpu.r[15] - 4);
+			}
+			last = hash;
+			if (shot && every && !pass && i % every == 0) {
+				char name[512];
+				snprintf(name, sizeof(name), "%s-%05d.ppm", shot, i);
+				picture(name);
+			}
+		}
+		uint32_t const memory = (uint32_t) crc32(all, (const uint8_t*) t.ram, sizeof(t.ram));
+		if (pass) {
+			printf(memory == allFromHalf ? "the state replays the same\n" : "the state replays DIFFERENTLY\n");
+		} else {
+			allFromHalf = memory;
+			printf("end: pc %08x cpsr %08x, everything %08x, %.2f s\n", t.cpu.r[15] - 4, t.cpu.cpsr, memory, (double) (clock() - start) / CLOCKS_PER_SEC);
+			if (replay) {
+				tdoLoadState(&t, state, tdoStateSize());
+				all = 0;
+			}
+		}
+	}
+	if (shot && !every) {
+		picture(shot);
+	}
+	FILE* const f = dump ? fopen(dump, "wb") : NULL;
+	for (int i = 0; f && i < TDO_RAM_SIZE / 4; i++) {
+		uint32_t const w = __builtin_bswap32(t.ram[i]);
+		fwrite(&w, 4, 1, f);
+	}
+	if (f) {
+		fclose(f);
+	}
+	return 0;
+}
