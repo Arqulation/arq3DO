@@ -10,7 +10,8 @@ and isn't planned.
    - Discs start: the ROM checks the disc, restarts, and loads the disc's own system, which runs.
 2. **Cels and the matrix unit.** (started: src/tdo/cel.c has every source format, scaled and turned shapes
    and the pixel processor; src/tdo/madam.c has the matrix unit's vector multiplies and projection;
-   the six discs tried reach their titles or demos, with sound) The matrix unit's other processes. First games in play.
+   the six discs tried reach their titles or demos, with sound) The matrix unit's other processes. First games in play: three were
+   played with scripted presses, a fighting game, a polygon shooter and a first-person shooter.
 3. **Sound, controllers, saves.** (started: src/tdo/dsp.c has the DSP and its DMA channels) CD audio, the player bus as it really is, NVRAM
    files, disc changes for games on more than one disc, the other pads.
 4. **Timing.** What each access costs, the bus shared between the ARM, cels, display and DMA; aborts for memory

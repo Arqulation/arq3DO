@@ -22,6 +22,17 @@
 
 static struct Tdo t;
 
+static struct Press { unsigned held; int from, to; } presses[512];
+static int pressCount;
+
+static uint16_t pressed(int field) {
+	unsigned held = 0;
+	for (int i = 0; i < pressCount; i++) {
+		held |= field >= presses[i].from && field < presses[i].to ? presses[i].held : 0;
+	}
+	return (uint16_t) held;
+}
+
 static void toStderr(const char* text) { fprintf(stderr, "%s\n", text); }
 
 static void picture(const char* name) {
@@ -60,9 +71,8 @@ int main(int argc, char** argv) {
 	const char *disc = NULL, *kanji = NULL, *shot = NULL, *dump = NULL, *sound = NULL;
 	int fields = 600, every = 0, option;
 	bool replay = false;
-	uint32_t held = 0;
 	int sample = 0;
-	int from = 0, to = 0;
+
 	while ((option = getopt(argc, argv, "d:k:n:s:e:m:b:ltp:a:")) != -1) {
 		switch (option) {
 		case 'd': disc = optarg; break;
@@ -71,7 +81,12 @@ int main(int argc, char** argv) {
 		case 's': shot = optarg; break;
 		case 'e': every = atoi(optarg); break;
 		case 'm': dump = optarg; break;
-		case 'b': sscanf(optarg, "%x,%d,%d", &held, &from, &to); break;
+		case 'b':
+			if (pressCount < 512) {
+				struct Press* const b = &presses[pressCount++];
+				sscanf(optarg, "%x,%d,%d", &b->held, &b->from, &b->to);
+			}
+			break;
 		case 'l': t.log = toStderr; break;
 		case 'p': sample = atoi(optarg); break;
 		case 'a': sound = optarg; break;
@@ -102,7 +117,7 @@ int main(int argc, char** argv) {
 				tdoSaveState(&t, state);
 				allFromHalf = all = 0;
 			}
-			t.pads[0] = i >= from && i < to ? held : 0;
+			t.pads[0] = pressed(i);
 			tdoRunField(&t);
 			uint32_t const hash = (uint32_t) crc32(0, (const uint8_t*) t.picture, tdoWidth(&t) * tdoHeight(&t) * 4);
 			all = (uint32_t) crc32(all, (const uint8_t*) &hash, 4);
