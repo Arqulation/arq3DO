@@ -23,7 +23,7 @@ enum {
 enum { MCTL_PLAYER_BUS = 0x8000 };
 
 void madamReset(struct Tdo* t) {
-	t->madam.msys = 0x51;         // 2 MB of DRAM and 1 MB of VRAM
+	t->madam.msys = 0x29;         // 2 MB of DRAM and 1 MB of VRAM
 	t->madam.playerAt = t->madam.expansionAt = TDO_NEVER;
 }
 
@@ -48,6 +48,7 @@ void madamWrite(struct Tdo* t, uint32_t offset, uint32_t value) {
 	case REG_MSYS:
 		tdoLog(t, "msys = %08x", value);
 		t->madam.msys = value;
+		tdoMemorySet(t);
 		return;
 	case REG_MCTL:
 		if ((value & ~t->madam.mctl) & MCTL_PLAYER_BUS) {

@@ -134,6 +134,7 @@ struct Tdo {
 	struct TdoVideo video;
 	struct TdoDrive drive;
 	bool overlay;                 // the ROM answers at address 0, until something is written there
+	bool plainRam;                // it doesn't, and the memory is set up as it is: 2 MB of DRAM, then the VRAM
 	uint32_t sampleClock;         // what is left over of the sound's clock
 	uint8_t nvram[TDO_NVRAM_SIZE];
 	uint32_t ram[TDO_RAM_SIZE / 4];  // DRAM, then VRAM; words as the ARM sees them
@@ -169,6 +170,8 @@ void tdoLog(struct Tdo* t, const char* format, ...) __attribute__((format(printf
 // The CPU's bus. Bytes are in big-endian order: byte 0 of a word is its top one.
 uint32_t tdoRead(struct Tdo* t, uint32_t address);
 void tdoWrite(struct Tdo* t, uint32_t address, uint32_t value, uint32_t mask);
+// After overlay or MADAM's memory register changed
+void tdoMemorySet(struct Tdo* t);
 // Something is due at when: the CPU stops for it
 static inline void tdoDue(struct Tdo* t, int64_t when) {
 	if (when < t->deadline) {

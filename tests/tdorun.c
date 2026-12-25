@@ -6,6 +6,7 @@
 // The machine without a frontend: runs so many fields and prints the picture's hash each time it changes.
 //   -e EVERY    a picture (NAME-FIELD.ppm) every so many fields; without it, one of the last field
 //   -l          the machine's log on stderr
+//   -p EVERY    where the CPU is, every so many fields
 //   -t          hashes the memory too at the end, and checks that a state halfway replays the same
 
 #include "tdo/tdo.h"
@@ -59,8 +60,9 @@ int main(int argc, char** argv) {
 	int fields = 600, every = 0, option;
 	bool replay = false;
 	uint32_t held = 0;
+	int sample = 0;
 	int from = 0, to = 0;
-	while ((option = getopt(argc, argv, "d:k:n:s:e:m:b:lt")) != -1) {
+	while ((option = getopt(argc, argv, "d:k:n:s:e:m:b:ltp:")) != -1) {
 		switch (option) {
 		case 'd': disc = optarg; break;
 		case 'k': kanji = optarg; break;
@@ -70,6 +72,7 @@ int main(int argc, char** argv) {
 		case 'm': dump = optarg; break;
 		case 'b': sscanf(optarg, "%x,%d,%d", &held, &from, &to); break;
 		case 'l': t.log = toStderr; break;
+		case 'p': sample = atoi(optarg); break;
 		case 't': replay = true; break;
 		default: return 2;
 		}
@@ -104,6 +107,9 @@ int main(int argc, char** argv) {
 				printf("field %5d  %08x  pc %08x\n", i, hash, t.cpu.r[15] - 4);
 			}
 			last = hash;
+			if (sample && !pass && i % sample == 0) {
+				printf("at %d: pc %08x lr %08x cpsr %08x\n", i, t.cpu.r[15] - 4, t.cpu.r[14], t.cpu.cpsr);
+			}
 			if (shot && every && !pass && i % every == 0) {
 				char name[512];
 				snprintf(name, sizeof(name), "%s-%05d.ppm", shot, i);

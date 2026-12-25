@@ -32,9 +32,30 @@ enum {
 	MAP_UNCLE = 0x0340C000,
 };
 
+// The console has two sets of 1 MB of DRAM and one of VRAM, and MADAM's memory register says how large it is
+// to take each for: that is how the ROMs find out what is there. Set wrong, a set shows more than once, and the
+// VRAM comes where the DRAM is said to end. NULL past the end.
+static uint32_t* oddRam(struct Tdo* t, uint32_t address) {
+	static const uint8_t sizes[4] = { 0, 1, 4, 16 };
+	uint32_t const second = (uint32_t) sizes[t->madam.msys >> 5 & 3] << 20;
+	uint32_t const dram = second + ((uint32_t) sizes[t->madam.msys >> 3 & 3] << 20);
+	uint32_t const vram = (t->madam.msys & 7) << 20;
+	if (address >= dram + vram) {
+		return NULL;
+	}
+	uint32_t const set = address >= dram ? 2 : address >= second;
+	return &t->ram[(set << 20 | ((address >= dram ? address - dram : address) & 0xFFFFC)) >> 2];
+}
+
+void tdoMemorySet(struct Tdo* t) { t->plainRam = !t->overlay && (t->madam.msys & 0x7F) == 0x29; }
+
 uint32_t tdoRead(struct Tdo* t, uint32_t address) {
-	if (address < 0x400000) {
-		return t->overlay && address < TDO_DRAM_SIZE ? t->rom[address % TDO_ROM_SIZE >> 2] : *tdoRam(t, address);
+	if (t->overlay && address < TDO_DRAM_SIZE) {
+		return t->rom[address % TDO_ROM_SIZE >> 2];
+	}
+	if (address < 0x01000000) {
+		uint32_t* const word = oddRam(t, address);
+		return word ? *word : 0;
 	}
 	switch (address >> 16) {
 	case 0x0300: case 0x0301: case 0x0302: case 0x0303: case 0x0304: case 0x0305: case 0x0306: case 0x0307:
@@ -60,12 +81,15 @@ uint32_t tdoRead(struct Tdo* t, uint32_t address) {
 }
 
 void tdoWrite(struct Tdo* t, uint32_t address, uint32_t value, uint32_t mask) {
-	if (address < 0x400000) {
+	if (address < 0x01000000) {
 		if (address < TDO_DRAM_SIZE) {
 			t->overlay = false;
+			tdoMemorySet(t);
 		}
-		uint32_t* const word = tdoRam(t, address);
-		*word = (*word & ~mask) | (value & mask);
+		uint32_t* const word = oddRam(t, address);
+		if (word) {
+			*word = (*word & ~mask) | (value & mask);
+		}
 		return;
 	}
 	switch (address >> 16) {
@@ -187,6 +211,7 @@ bool tdoLoadState(struct Tdo* t, const void* data, size_t size) {
 	t->video.field &= 1;
 	t->video.line %= 625;
 	t->sampleClock %= TDO_CLOCK;
+	tdoMemorySet(t);
 	// Everything due soon after now, and nothing long before it
 	int64_t* const times[] = { &t->cpu.time, &t->clio.timerAt, &t->video.lineAt, &t->madam.playerAt, &t->madam.expansionAt, &d->statusAt, &d->sectorAt };
 	if (t->now < 0 || t->now > INT64_MAX / 4) {

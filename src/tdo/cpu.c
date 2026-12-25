@@ -22,7 +22,7 @@ static inline uint32_t rotate(uint32_t v, unsigned by) { return by ? v >> by | v
 
 static inline uint32_t busRead(struct Tdo* t, uint32_t address, int size, bool seq) {
 	t->cpu.time += cost(address, seq);
-	uint32_t const word = address < TDO_RAM_SIZE && !t->overlay ? t->ram[address >> 2] : tdoRead(t, address & ~3u);
+	uint32_t const word = address < TDO_RAM_SIZE && t->plainRam ? t->ram[address >> 2] : tdoRead(t, address & ~3u);
 	// A word from an address between words comes rotated; a byte is the one the address names, the top one first
 	return size == 4 ? rotate(word, (address & 3) * 8) : word >> (24 - (address & 3) * 8) & 0xFF;
 }
@@ -35,7 +35,7 @@ static inline void busWrite(struct Tdo* t, uint32_t address, uint32_t value, int
 		value = (value & 0xFF) * 0x01010101;
 		mask = 0xFF000000 >> (address & 3) * 8;
 	}
-	if (address < TDO_RAM_SIZE && !t->overlay) {
+	if (address < TDO_RAM_SIZE && t->plainRam) {
 		uint32_t* const word = &t->ram[address >> 2];
 		*word = (*word & ~mask) | (value & mask);
 		return;
@@ -44,7 +44,7 @@ static inline void busWrite(struct Tdo* t, uint32_t address, uint32_t value, int
 }
 
 static inline uint32_t busCode(struct Tdo* t, uint32_t address) {
-	return address < TDO_RAM_SIZE && !t->overlay ? t->ram[address >> 2] : tdoRead(t, address & ~3u);
+	return address < TDO_RAM_SIZE && t->plainRam ? t->ram[address >> 2] : tdoRead(t, address & ~3u);
 }
 
 static inline uint32_t busFetch(struct Tdo* t, uint32_t address) {

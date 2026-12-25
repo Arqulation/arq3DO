@@ -1,0 +1,26 @@
+# arq3DO
+
+An emulator of the 3DO Interactive Multiplayer, as a libretro core and an app of its own. It is new: the console
+starts, and games don't run yet. [docs/ROADMAP.md](docs/ROADMAP.md) has what is done and what comes next.
+
+## Files it needs
+
+The ROM of a 3DO console, in the system folder or a folder `3do` in it. It is found by its contents, so its name
+doesn't matter; `panafz10.bin`, `panafz1.bin` and `goldstar.bin` are the usual ones. The Japanese consoles have a
+second ROM with their characters (`panafz1j-kanji.bin`).
+
+Discs: `.chd`, `.cue`, `.iso`, `.m3u`, or a `.zip` or `.7z` with one inside.
+
+## Building
+
+```sh
+git submodule update --init
+cmake -S . -B build && cmake --build build
+```
+
+`build/arq_3do_libretro.so` is the core. `-DARQ_3DO_APP=ON` builds the app as well. `build/tdorun` runs the console
+without a frontend; `tests/tdorun.c` lists what it takes.
+
+## License
+
+GPL-2.0-or-later (see [LICENSE](LICENSE)). The shared parts in `arqulators` list their own.
