@@ -5,14 +5,14 @@ matrix unit), CLIO (interrupts, timers, the expansion bus, the sound DSP), AMY (
 counts everything, and nothing the player's machine does shows in the results. The 3DO M2 is different hardware
 and isn't planned.
 
-1. **The console's own screens.** (in progress)
-   - The ARM60: Arqulators' ARM core as an ARMv3, with a FIQ line. Its 26-bit modes keep their banks but
-     not the flags in r15; the runner tells when something enters one.
-   - Memory and how MADAM sizes it, the VRAM's page copies and fills, the NVRAM, the second ROM.
-   - CLIO's interrupts, timers, beam counters and expansion bus; the drive's commands and sector DMA.
-   - The display list: frame buffers, colour tables.
-   - Done when every ROM in the table reaches its screens, with a disc and without, and states replay exactly.
-2. **Cels and the matrix unit.** Every source format, packed and not; the pixel processor; the corner engine's
+1. **The console's own screens.** (nearly done)
+   - Two of the three ROMs tried reach their screens without a disc. The third waits for the sound DSP to take a
+     value, so it comes with milestone 3.
+   - Discs start: the ROM checks the disc, restarts, and loads the disc's own system, which runs.
+   - Left: the ROMs time six fields of the picture to tell NTSC from PAL, measure twice too long, and take an NTSC
+     console for a PAL one.
+2. **Cels and the matrix unit.** (started: src/tdo/cel.c has every source format, scaled and turned shapes
+   and the pixel processor; the matrix unit is missing) Every source format, packed and not; the pixel processor; the corner engine's
    stretched and warped drawing; clipping; the matrix multiplies. First games in play.
 3. **Sound, controllers, saves.** The DSP and its DMA channels, CD audio, the player bus as it really is, NVRAM
    files, disc changes for games on more than one disc, the other pads.
@@ -28,6 +28,8 @@ Each of these is a guess in the code, marked there, until a manual or a test set
 - What an access costs the ARM: a cycle, two for a jump, eight for the ROM. The ROMs' delay loops suggest that
   the ROM is much slower.
 - The line the display list starts at (5), and so which lines are shown.
-- What an empty place on the expansion bus answers.
+- What cel.c lists at its top: words left out of a control block, which pixels a shape covers, the clipping flags.
+- What a result of black is written as when the control block doesn't ask for black (now the lowest bit of red).
+- Which bits written to CLIO's status register restart the ARM.
 - The shape of CLIO's random numbers.
 - The first word that the player bus brings in.

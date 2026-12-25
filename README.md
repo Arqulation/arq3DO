@@ -1,7 +1,7 @@
 # arq3DO
 
 An emulator of the 3DO Interactive Multiplayer, as a libretro core and an app of its own. It is new: the console
-starts, and games don't run yet. [docs/ROADMAP.md](docs/ROADMAP.md) has what is done and what comes next.
+starts and loads discs, and games don't run yet. [docs/ROADMAP.md](docs/ROADMAP.md) has what is done and what comes next.
 
 ## Files it needs
 
