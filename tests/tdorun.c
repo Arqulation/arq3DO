@@ -146,6 +146,12 @@ int main(int argc, char** argv) {
 		uint32_t const w = __builtin_bswap32(t.ram[i]);
 		fwrite(&w, 4, 1, f);
 	}
+	// Then the DSP: its code, what the ARM gives it, its own memory, what the ARM gets
+	uint16_t const* const parts[] = { t.dsp.code, t.dsp.ei, t.dsp.mem, t.dsp.eo };
+	for (int i = 0; f && i < 0x500; i++) {
+		uint16_t const v = i < 0x200 ? parts[0][i] : parts[(i - 0x100) >> 8][i & 0xFF];
+		fwrite((const uint8_t[]) { (uint8_t) (v >> 8), (uint8_t) v }, 1, 2, f);
+	}
 	if (f) {
 		fclose(f);
 	}
