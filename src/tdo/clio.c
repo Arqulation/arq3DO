@@ -63,6 +63,7 @@ void clioReset(struct Tdo* t, bool watchdog) {
 	t->clio.slack = 336;
 	t->clio.expansion = EXPANSION_ARM;
 	t->clio.timerAt = tick(t);
+	t->timersDue = TDO_NEVER;
 }
 
 // The second set's requests are one of the first set's
@@ -79,8 +80,43 @@ void clioIrq(struct Tdo* t, enum TdoIrq irq) {
 	second(t);
 }
 
+// The ticks still to come before the one that takes a timer past 0: until then they only count down
+static int64_t quietTicks(const struct TdoClio* c) {
+	int64_t least = TDO_NEVER;
+	for (int i = 0; i < 16; i++) {
+		if ((c->timerControl >> i * 4 & (TIMER_ON | TIMER_CASCADE)) == TIMER_ON && c->timer[i] < least) {
+			least = c->timer[i];
+		}
+	}
+	return least;
+}
+
+// Counts the ticks up to now, but for one that takes a timer past 0 and those after it: that is for clioTimers
+void clioTimersCount(struct Tdo* t, int64_t now) {
+	struct TdoClio* const c = &t->clio;
+	if (now < c->timerAt) {
+		return;
+	}
+	int64_t const passed = (now - c->timerAt) / tick(t) + 1, quiet = quietTicks(c), count = passed < quiet ? passed : quiet;
+	for (int i = 0; i < 16; i++) {
+		if ((c->timerControl >> i * 4 & (TIMER_ON | TIMER_CASCADE)) == TIMER_ON) {
+			c->timer[i] = (uint16_t) (c->timer[i] - count);
+		}
+	}
+	c->timerAt += count * tick(t);
+}
+
+// Works out when a timer next goes past 0
+void clioTimersSet(struct Tdo* t) {
+	int64_t const quiet = quietTicks(&t->clio);
+	t->timersDue = quiet == TDO_NEVER ? TDO_NEVER : t->clio.timerAt + quiet * tick(t);
+	tdoDue(t, t->timersDue);
+}
+
+// The tick at t->timersDue
 void clioTimers(struct Tdo* t) {
 	struct TdoClio* const c = &t->clio;
+	clioTimersCount(t, t->timersDue);
 	bool carry = false;           // the timer before went past 0 in this tick
 	for (int i = 0; i < 16; i++) {
 		unsigned const control = c->timerControl >> i * 4 & 15;
@@ -101,6 +137,7 @@ void clioTimers(struct Tdo* t) {
 		}
 	}
 	c->timerAt += tick(t);
+	clioTimersSet(t);
 }
 
 // --- The expansion bus
@@ -153,6 +190,7 @@ uint32_t clioRead(struct Tdo* t, uint32_t offset) {
 	struct TdoClio* const c = &t->clio;
 	if (offset >= REG_TIMERS && offset < REG_TIMERS + 0x80) {
 		int const i = (offset - REG_TIMERS) >> 3;
+		clioTimersCount(t, t->cpu.time);
 		return offset & 4 ? c->reload[i] : c->timer[i];
 	}
 	switch (offset >= REG_SELECT && offset < REG_DATA + 0x40 ? offset & ~0x3Fu : offset) {
@@ -223,7 +261,9 @@ void clioWrite(struct Tdo* t, uint32_t offset, uint32_t value) {
 	bool const clear = offset & 4;
 	if (offset >= REG_TIMERS && offset < REG_TIMERS + 0x80) {
 		int const i = (offset - REG_TIMERS) >> 3;
+		clioTimersCount(t, t->cpu.time);
 		*(offset & 4 ? &c->reload[i] : &c->timer[i]) = (uint16_t) value;
+		clioTimersSet(t);
 		return;
 	}
 	switch (offset >= REG_SELECT && offset < REG_DATA + 0x40 ? offset & ~0x3Fu : offset) {
@@ -269,12 +309,16 @@ void clioWrite(struct Tdo* t, uint32_t offset, uint32_t value) {
 		return;
 	case REG_TIMER_CONTROL: case REG_TIMER_CONTROL + 4: case REG_TIMER_CONTROL + 8: case REG_TIMER_CONTROL + 12: {
 		uint64_t const bits = (uint64_t) value << (offset & 8 ? 32 : 0);
+		clioTimersCount(t, t->cpu.time);
 		c->timerControl = clear ? c->timerControl & ~bits : c->timerControl | bits;
+		clioTimersSet(t);
 		return;
 	}
 	case REG_SLACK:
 		tdoLog(t, "slack = %u", value);
+		clioTimersCount(t, t->cpu.time);
 		c->slack = value & 0x7FF;
+		clioTimersSet(t);
 		return;
 	case REG_FIFO_FLUSH:
 		dspFlush(t, value);

@@ -1377,6 +1377,7 @@ void jitRunLoop(struct Tdo* t) {
 		cpu->irqMasked = cpu->cpsr & PSR_I;
 		cpu->fiqMasked = cpu->cpsr & PSR_F;
 		if (reason == EXIT_CHECK) {
+			idleNote(jit, t->host.exitBlock);
 			stepping = true;
 		} else if (reason == EXIT_LOOKUP) {
 			// Another block took its slot, so it takes the slot back
@@ -1454,7 +1455,7 @@ bool jitStepOnly(const struct Inst* in) {
 	case I_MEM:
 		return (in->writeback && in->rn == 15) || in->signExtend || in->size == 2;
 	case I_BLOCK:
-		return in->userBank || !in->list || in->rn == 15 || storesMovedBase(in) || (!in->load && (in->list & 0x8000));
+		return in->userBank || !in->list || in->rn == 15 || storesMovedBase(in);
 	case I_B:
 		return (in->target & 3) || codeKindOf(in->target) == CODE_NONE;
 	case I_MRS:
@@ -1516,9 +1517,7 @@ void* jitHelperSlow(struct Tdo* t, uint8_t* ret) {
 	cpu->idle = false;
 	cpu->irqMasked = cpu->cpsr & PSR_I;
 	cpu->fiqMasked = cpu->cpsr & PSR_F;
-	struct Inst in;
-	cpuDecode(&in, pc, t->ram[pc >> 2]);
-	cpuExecute(t, &in);
+	cpuExecute(t, pc);
 	if (at.site.resume != NO_RESUME && cpu->r[15] == pc + 8 && at.block->valid && cpu->time + at.site.remaining < t->deadline &&
 			compiledMayRun(t, pc + 4)) {
 		return at.block->entry + (int32_t) at.site.resume;

@@ -227,7 +227,15 @@ void cpuStep(struct Tdo* t) {
 // For the recompiler
 void cpuDecode(struct Inst* in, uint32_t address, uint32_t opcode) { arm60_decodeArm(in, address, opcode); }
 bool cpuEndsBlock(const struct Inst* in) { return arm60_instEndsBlock(in); }
-void cpuExecute(struct Tdo* t, const struct Inst* in) { arm60_stepExecute(t, in); }
+// Runs the instruction in RAM at an address, its fetch done and its condition met
+void cpuExecute(struct Tdo* t, uint32_t address) {
+	struct Inst* const in = ARM_DECODED(t, address);
+	uint32_t const opcode = t->ram[address >> 2];
+	if (in->address != address || in->opcode != opcode || in->thumb) {
+		arm60_decodeArm(in, address, opcode);
+	}
+	arm60_stepExecute(t, in);
+}
 void cpuReload(struct Tdo* t) { arm60_stepReload(t); }
 uint32_t cpuCode(struct Tdo* t, uint32_t address) { return busCode(t, address); }
 

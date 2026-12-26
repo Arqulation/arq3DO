@@ -87,7 +87,7 @@ struct TdoClio {
 	uint8_t poll;                 // the drive's interrupt enables
 	uint32_t seed;
 	uint32_t plain[0x100];        // the registers that only keep what is written, to 0x3FF
-	int64_t timerAt;
+	int64_t timerAt;              // the first tick the timers haven't counted yet
 };
 
 struct TdoMadam {
@@ -184,6 +184,7 @@ struct Tdo {
 
 	// The rest is put back by whoever loads a state
 	int64_t deadline;             // the CPU runs until then
+	int64_t timersDue;            // when one of CLIO's timers next goes past 0
 	struct {                      // the loop the CPU may be waiting in (cpu.c)
 		uint32_t pc;
 		bool changed, seen, off;
@@ -195,6 +196,7 @@ struct Tdo {
 		void* stack;
 		struct LookupEntry* lookup;
 		struct Link* exitLink;
+		struct Block* exitBlock;
 		uint32_t exitPc, exitReason, late;
 		uint32_t runs, headRuns;  // times the CPU got to run
 		uint32_t idleMark, idleRuns;
@@ -272,6 +274,8 @@ uint32_t clioRead(struct Tdo* t, uint32_t offset);
 void clioWrite(struct Tdo* t, uint32_t offset, uint32_t value);
 void clioIrq(struct Tdo* t, enum TdoIrq irq);
 void clioTimers(struct Tdo* t);
+void clioTimersCount(struct Tdo* t, int64_t now);
+void clioTimersSet(struct Tdo* t);
 static inline bool clioFiqLine(const struct Tdo* t) {
 	return (t->clio.irq[0] & t->clio.irqEnable[0]) || (t->clio.irq[1] & t->clio.irqEnable[1]);
 }

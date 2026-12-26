@@ -1098,6 +1098,9 @@ static void emitBlockTransfer(struct Compiler* c, const struct Inst* in) {
 	}
 	aAddImmX(e, 5, R_TDO, OFF(ram));
 	aDp(e, A_ADD | W64, 5, 5, 3, S_LSL, 0);
+	if (!in->load && in->list & 0x8000) {
+		aMovImm(e, 1, in->address + 12);
+	}
 	for (k = 0; k + 1 < count; k += 2) {
 		(in->load ? aLdpW : aStpW)(e, regs[k], regs[k + 1], 5, 4 * k);
 	}
@@ -1375,6 +1378,14 @@ static bool compileInStretch(struct Jit* jit, struct Block* block, struct Inst* 
 			if (stub->index) {
 				emitUndoLate(&c, &insts[stub->index - 1]);
 			}
+			// ldr x0, =block
+			emit32(e, 0x58000000 | 2 << 5);
+			uint8_t* const over = aB(e, NULL);
+			uint64_t const pointer = (uintptr_t) block;
+			emit32(e, (uint32_t) pointer);
+			emit32(e, (uint32_t) (pointer >> 32));
+			patchHere(e, over);
+			storeField(e, 0, OFF(host.exitBlock), 8);
 			emitLeave(&c, stub->pc, EXIT_CHECK);
 			continue;
 		}

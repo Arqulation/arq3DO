@@ -313,7 +313,7 @@ bool backendColdSide(const struct Jit*, const uint8_t* p);
 void cpuDecode(struct Inst* in, uint32_t address, uint32_t opcode);
 bool cpuEndsBlock(const struct Inst* in);
 void cpuStep(struct Tdo* t);
-void cpuExecute(struct Tdo* t, const struct Inst* in);
+void cpuExecute(struct Tdo* t, uint32_t address);
 void cpuReload(struct Tdo* t);
 void cpuRestart(struct Tdo* t);     // if a reset was asked for
 uint32_t cpuCode(struct Tdo* t, uint32_t address);

@@ -179,7 +179,7 @@ void tdoRunField(struct Tdo* t) {
 	uint8_t const field = t->video.field;
 	t->sampleCount = 0;
 	while (t->video.field == field) {
-		int64_t due = earlier(t->video.lineAt, t->clio.timerAt);
+		int64_t due = earlier(t->video.lineAt, t->timersDue);
 		due = earlier(due, earlier(t->madam.playerAt, t->madam.expansionAt));
 		due = earlier(due, earlier(t->dsp.sampleAt, driveNext(t)));
 		t->deadline = due;
@@ -188,7 +188,7 @@ void tdoRunField(struct Tdo* t) {
 		}
 		// What the CPU did may have made something due sooner
 		t->now = due = t->deadline;
-		if (due >= t->clio.timerAt) {
+		if (due >= t->timersDue) {
 			clioTimers(t);
 		}
 		if (due >= driveNext(t)) {
@@ -211,6 +211,7 @@ void tdoRunField(struct Tdo* t) {
 			break;
 		}
 	}
+	clioTimersCount(t, t->now);
 }
 
 int tdoWidth(const struct Tdo* t) { return t->pal ? 384 : 320; }
@@ -279,6 +280,7 @@ bool tdoLoadState(struct Tdo* t, const void* data, size_t size) {
 	if (t->madam.matrixDone > t->now + 1000) {
 		t->madam.matrixDone = t->now;
 	}
+	clioTimersSet(t);
 	cpuLoaded(t);
 	return true;
 }
