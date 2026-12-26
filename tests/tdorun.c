@@ -11,9 +11,12 @@
 //   -a SOUND    the sound: 44,100 Hz, 16-bit stereo, with no header
 //   -N FILE     the battery's memory: read before the run if it is there, and written after it
 //   -D FIELD,DISC   opens the tray at this field, and closes it with this disc 120 fields later
+//   -J          with the recompiler
+//   -H          a hash of everything a state has, after each field
 //   -t          hashes the memory too at the end, and checks that a state halfway replays the same
 
 #include "tdo/tdo.h"
+#include "tdo/jit.h"
 #include "disc.h"
 
 #include <stdio.h>
@@ -74,10 +77,10 @@ int main(int argc, char** argv) {
 	const char *disc = NULL, *kanji = NULL, *shot = NULL, *dump = NULL, *sound = NULL, *nvram = NULL, *second = NULL;
 	int secondAt = -1;
 	int fields = 600, every = 0, option;
-	bool replay = false, speed = false;
+	bool replay = false, speed = false, recompiler = false, states = false;
 	int sample = 0;
 
-	while ((option = getopt(argc, argv, "d:k:n:s:e:m:b:ltSp:a:N:D:")) != -1) {
+	while ((option = getopt(argc, argv, "d:k:n:s:e:m:b:ltSp:a:N:D:JH")) != -1) {
 		switch (option) {
 		case 'd': disc = optarg; break;
 		case 'k': kanji = optarg; break;
@@ -101,6 +104,8 @@ int main(int argc, char** argv) {
 			break;
 		case 't': replay = true; break;
 		case 'S': speed = true; break;
+		case 'J': recompiler = true; break;
+		case 'H': states = true; break;
 		default: return 2;
 		}
 	}
@@ -116,6 +121,9 @@ int main(int argc, char** argv) {
 		return 2;
 	}
 	t.padCount = 1;
+	if (recompiler) {
+		jitInit(&t);
+	}
 	tdoPower(&t);
 	FILE* const kept = nvram ? fopen(nvram, "rb") : NULL;
 	if (kept) {
@@ -123,6 +131,7 @@ int main(int argc, char** argv) {
 		fclose(kept);
 	}
 	uint8_t* const state = malloc(tdoStateSize());
+	uint8_t* const whole = malloc(tdoStateSize());
 	uint32_t last = 0, all = 0, allFromHalf = 0;
 	FILE* const pcm = sound ? fopen(sound, "wb") : NULL;
 	clock_t const start = clock();
@@ -153,6 +162,10 @@ int main(int argc, char** argv) {
 				printf("field %5d  %08x  pc %08x\n", i, hash, t.cpu.r[15] - 4);
 			}
 			last = hash;
+			if (states && !pass) {
+				tdoSaveState(&t, whole);
+				printf("state %5d  %08x\n", i, (uint32_t) crc32(0, whole, tdoStateSize()));
+			}
 			if (speed && !pass && i % 60 == 59) {
 				clock_t const now = clock();
 				if (now - second60 > slowest) {
@@ -214,5 +227,6 @@ int main(int argc, char** argv) {
 	if (f) {
 		fclose(f);
 	}
+	jitDeinit(&t);
 	return 0;
 }

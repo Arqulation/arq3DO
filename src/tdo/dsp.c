@@ -94,7 +94,7 @@ static void give(struct Tdo* t, int output, uint16_t value) {
 		d->output[output] = value;
 	} else if (t->clio.dmaEnable >> (16 + output) & 1) {
 		uint32_t* const dma = madamDma(t, 16 + output);
-		*tdoRam(t, dma[0]) = (uint32_t) d->output[output] << 16 | value;
+		tdoPut(t, dma[0], (uint32_t) d->output[output] << 16 | value);
 		dmaMoved(t, 16 + output, dma);
 	}
 	d->outputHalf[output] ^= 1;

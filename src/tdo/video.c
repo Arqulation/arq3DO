@@ -170,11 +170,12 @@ void videoSportWrite(struct Tdo* t, uint32_t offset, uint32_t value) {
 		break;
 	case 1:
 		t->video.color = value;
-		break;
+		return;
 	case 2:
 		for (int i = 0; i < 512; i++) {
 			page[i] = (page[i] & ~value) | (t->video.color & value);
 		}
 		break;
 	}
+	jitChanged(t, (uint32_t) (page - t->ram) * 4, 2048);
 }

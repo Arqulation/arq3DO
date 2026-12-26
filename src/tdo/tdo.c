@@ -89,6 +89,7 @@ void tdoWrite(struct Tdo* t, uint32_t address, uint32_t value, uint32_t mask) {
 		uint32_t* const word = oddRam(t, address);
 		if (word) {
 			*word = (*word & ~mask) | (value & mask);
+			jitChanged(t, (uint32_t) (word - t->ram) * 4, 4);
 		}
 		return;
 	}

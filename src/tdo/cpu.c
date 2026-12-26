@@ -8,7 +8,7 @@
 // The costs are in ticks of 25 MHz. What the display, the sound and the drive take of the bus comes
 // on top (tdoBus), and while cels are drawn the CPU stands still.
 
-#include "tdo.h"
+#include "jit-internal.h"
 
 #include <string.h>
 
@@ -67,6 +67,9 @@ static inline void busWrite(struct Tdo* t, uint32_t address, uint32_t value, int
 		value = (*word & ~mask) | (value & mask);
 		t->loop.changed |= value != *word;
 		*word = value;
+		if (t->ramCode[address >> 2]) {
+			jitWordWritten(t, address & ~3u);
+		}
 		return;
 	}
 	t->loop.changed = true;
@@ -188,34 +191,58 @@ void cpuReset(struct Tdo* t) {
 	struct TdoCpu* const cpu = &t->cpu;
 	memset(cpu, 0, sizeof(*cpu));
 	decoded[0].address = 1;
+	jitFlush(t);
 	cpu->mode = MODE_SUPERVISOR;
 	cpu->cpsr = MODE_SUPERVISOR | PSR_I | PSR_F;
 	cpu->r[15] = 0;
 	arm60_stepReload(t);
 }
 
-void cpuLoaded(struct Tdo* t) { arm60_Loaded(t); }
+void cpuLoaded(struct Tdo* t) {
+	arm60_Loaded(t);
+	jitFlush(t);
+}
+
+// The ARM60's reset is an exception like the others: r14 has where it was
+void cpuRestart(struct Tdo* t) {
+	struct TdoCpu* const cpu = &t->cpu;
+	if (!t->reset) {
+		return;
+	}
+	t->reset = false;
+	t->overlay = true;
+	tdoMemorySet(t);
+	tdoLog(t, "restart, for %02x", t->clio.cstat);
+	uint32_t const from = cpu->r[15] - 4;
+	arm60_stepException(t, MODE_SUPERVISOR, 0, from);
+	cpu->cpsr |= PSR_F;
+	cpu->irqMasked = cpu->fiqMasked = true;
+}
+
+void cpuStep(struct Tdo* t) {
+	arm60_step(t);
+	cpuRestart(t);
+}
+
+// For the recompiler
+void cpuDecode(struct Inst* in, uint32_t address, uint32_t opcode) { arm60_decodeArm(in, address, opcode); }
+bool cpuEndsBlock(const struct Inst* in) { return arm60_instEndsBlock(in); }
+void cpuExecute(struct Tdo* t, const struct Inst* in) { arm60_stepExecute(t, in); }
+void cpuReload(struct Tdo* t) { arm60_stepReload(t); }
+uint32_t cpuCode(struct Tdo* t, uint32_t address) { return busCode(t, address); }
 
 void cpuRun(struct Tdo* t) {
-	struct TdoCpu* const cpu = &t->cpu;
+	if (t->jit) {
+		jitRunLoop(t);
+		return;
+	}
 	t->loop.pc = 1;               // (nowhere)
 	t->loop.off = t->loop.seen = false;
 	while (t->cpu.time < t->deadline) {
 		if (t->cels.running) {
 			celRun(t);
 		} else {
-			arm60_step(t);
-			if (t->reset) {
-				// The ARM60's reset is an exception like the others: r14 has where it was
-				t->reset = false;
-				t->overlay = true;
-				tdoMemorySet(t);
-				tdoLog(t, "restart, for %02x", t->clio.cstat);
-				uint32_t const from = cpu->r[15] - 4;
-				arm60_stepException(t, MODE_SUPERVISOR, 0, from);
-				cpu->cpsr |= PSR_F;
-				cpu->irqMasked = cpu->fiqMasked = true;
-			}
+			cpuStep(t);
 		}
 	}
 }

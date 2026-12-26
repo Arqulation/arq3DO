@@ -727,4 +727,11 @@ void celRun(struct Tdo* t) {
 		c->running = !(flags & CCB_LAST);
 	}
 	t->cpu.time += c->cost;
+	if (t->jit) {
+		// Where it may have drawn (past the end of the memory: anywhere)
+		struct Mixer const m = mixer(t);
+		uint32_t const from = m.writeBase & 0x3FFFFC, size = (uint32_t) ((m.bottom >> 1) * m.writePitch + m.right + 1) * 4;
+		bool const inside = from + size <= TDO_RAM_SIZE;
+		jitChanged(t, inside ? from : 0, inside ? size : TDO_RAM_SIZE);
+	}
 }

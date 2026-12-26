@@ -189,6 +189,18 @@ struct Tdo {
 		bool changed, seen, off;
 		struct TdoCpu cpu;
 	} loop;
+	// The recompiler (jit.h), or NULL; what its code keeps here; and how compiled code depends on each word of RAM
+	struct Jit* jit;
+	struct {
+		void* stack;
+		struct LookupEntry* lookup;
+		struct Link* exitLink;
+		uint32_t exitPc, exitReason, late;
+		uint32_t runs, headRuns;  // times the CPU got to run
+		uint32_t idleMark, idleRuns;
+		int32_t idleTicks;
+	} host;
+	uint8_t ramCode[TDO_RAM_SIZE / 4 + 16];
 	uint32_t rom[TDO_ROM_SIZE / 4], kanji[TDO_ROM_SIZE / 4];
 	bool hasKanji;
 	bool pal;
@@ -233,6 +245,18 @@ static inline void tdoDue(struct Tdo* t, int64_t when) {
 static inline uint32_t* tdoRam(struct Tdo* t, uint32_t address) {
 	address &= 0x3FFFFC;
 	return &t->ram[(address >= TDO_RAM_SIZE ? address - TDO_VRAM_SIZE : address) >> 2];
+}
+
+// Written by something other than the CPU: the recompiler may have code from there
+void jitWordWritten(struct Tdo* t, uint32_t offset);
+void jitChanged(struct Tdo* t, uint32_t offset, uint32_t size);
+void jitFlush(struct Tdo* t);
+static inline void tdoPut(struct Tdo* t, uint32_t address, uint32_t value) {
+	uint32_t* const word = tdoRam(t, address);
+	*word = value;
+	if (t->ramCode[word - t->ram]) {
+		jitWordWritten(t, (uint32_t) (word - t->ram) * 4);
+	}
 }
 
 // ---- cpu.c: the ARM60

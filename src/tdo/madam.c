@@ -191,7 +191,7 @@ void madamPlayerBus(struct Tdo* t) {
 			int const pad = (word - 1) * 2;
 			in = (0x8000u | t->pads[pad]) << 16 | (pad + 1 < t->padCount ? 0x8000u | t->pads[pad + 1] : 0xFFFF);
 		}
-		*tdoRam(t, to) = in;
+		tdoPut(t, to, in);
 		tdoBus(t, 2 * BUS_WORD);
 	}
 	dma[0] = to;
@@ -225,7 +225,7 @@ void madamExpansion(struct Tdo* t) {
 		for (int i = 0; i < 4; i++) {
 			word = word << 8 | driveData(t);
 		}
-		*tdoRam(t, dma[0]) = word;
+		tdoPut(t, dma[0], word);
 		tdoBus(t, BUS_WORD);
 		dma[0] += 4;
 		dma[1] -= 4;
