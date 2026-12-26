@@ -29,6 +29,7 @@ enum {
 enum { MCTL_PLAYER_BUS = 0x8000 };
 
 void madamReset(struct Tdo* t) {
+	t->madam.regs[3] = 0x7FFFFF;  // (the ROM and the slow devices at their slowest, till the ROM sets them)
 	t->madam.msys = 0x29;         // 2 MB of DRAM and 1 MB of VRAM
 	t->madam.playerAt = t->madam.expansionAt = TDO_NEVER;
 }

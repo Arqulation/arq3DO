@@ -25,11 +25,11 @@ and isn't planned.
 
 Each of these is a guess in the code, marked there, until a test settles it.
 
-- What an access costs the ARM: a cycle, two for a jump, eight for the ROM. The ROMs' delay loops suggest that
-  the ROM is much slower.
-- One ROM takes the console for a PAL one, by timing six fields. The interrupts come on time; its task gets to run
-  107 ms late, because the driver copies a file out of the ROM byte by byte and can't be interrupted. So this
-  hangs on what accesses cost.
+- What the display, the cels and DMA take of the bus from the ARM. What an access costs with the bus free
+  is settled.
+- One ROM takes the console for a PAL one, by timing six fields. While it waits, another task starts the graphics
+  (a loop of eight fields) and a program's signature is checked, and neither can be interrupted, so it wakes about
+  140 ms late. It is the order in which the tasks start that must differ; the ROM's screens look right all the same.
 - What dsp.c lists at its top: carry after a subtraction, the semaphore's lowest bits, how long instructions take.
 - The line the display list starts at (5), and so which lines are shown.
 - What cel.c lists at its top: a slanted edge's exact pixels, a colour that sets its own multiplier, the "Maria" flag.

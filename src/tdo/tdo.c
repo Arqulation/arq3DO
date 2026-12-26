@@ -130,8 +130,38 @@ static void start(struct Tdo* t, bool watchdog) {
 	cpuReset(t);
 }
 
+static void put(uint8_t* at, uint32_t v) {
+	at[0] = (uint8_t) (v >> 24), at[1] = (uint8_t) (v >> 16), at[2] = (uint8_t) (v >> 8), at[3] = (uint8_t) v;
+}
+
+// The battery's memory with no files in it. The ROMs' own disc player formats it when it isn't, but games only find
+// it unusable. It is a volume like a disc's: a label, then a list of blocks, of which the first holds nothing and
+// the second is everything free.
+static void formatNvram(uint8_t* nvram) {
+	enum { LABEL = 0x84, HEAD = 0x14, FREE = LABEL + HEAD };
+	memset(nvram, 0, TDO_NVRAM_SIZE);
+	nvram[0] = 1;                                     // a label
+	memset(nvram + 1, 0x5A, 5);
+	nvram[6] = 2;                                     // its layout: linked blocks
+	memcpy(nvram + 0x28, "nvram", 5);
+	put(nvram + 0x48, 0xFFFFFFFF);                    // the volume's number
+	put(nvram + 0x4C, 1);                             // bytes to a block, and blocks
+	put(nvram + 0x50, TDO_NVRAM_SIZE);
+	put(nvram + 0x54, 0xFFFFFFFE);                    // the root directory's number, and where it is
+	put(nvram + 0x5C, 1);
+	put(nvram + 0x64, LABEL);
+	uint32_t const blocks[2][5] = {                   // what it is, the next and the last, its size, its head's
+		{ 0x855A02B6, FREE, FREE, HEAD, HEAD },
+		{ 0x7AA565BD, LABEL, LABEL, TDO_NVRAM_SIZE - FREE, HEAD },
+	};
+	for (int i = 0; i < 10; i++) {
+		put(nvram + LABEL + i * 4, blocks[i / 5][i % 5]);
+	}
+}
+
 void tdoPower(struct Tdo* t) {
 	memset(t, 0, offsetof(struct Tdo, savedEnd));
+	formatNvram(t->nvram);
 	start(t, false);
 }
 

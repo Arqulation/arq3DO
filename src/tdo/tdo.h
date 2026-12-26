@@ -69,6 +69,7 @@ struct TdoCpu {
 	uint32_t mode;
 	bool irqMasked, fiqMasked, fetchSeq;
 	int64_t time;
+	uint8_t idle;                 // the last cycle was an internal one
 };
 
 struct TdoClio {

@@ -5,30 +5,51 @@
 // The ARM60 at 12.5 MHz, in big-endian order. The CPU is Arqulators' (cpu/arm) as an ARMv3; here are its
 // bus and what each access costs.
 //
-// The costs are a first guess, for milestone 4 to replace with the manual's and measurements: a cycle for
-// an access that follows on from the last, two for one that doesn't, eight for a word of the byte-wide ROM.
+// The costs are in ticks of 25 MHz. Not here yet: what the display, the cels and DMA
+// take of the bus.
 
 #include "tdo.h"
 
 #include <string.h>
 
-enum { CYCLE = 2, COST_NEXT = CYCLE, COST_OTHER = 2 * CYCLE, COST_ROM = 8 * CYCLE };
+enum { CYCLE = 2, COST_NEXT = 2, COST_OTHER = 5, COST_AFTER_IDLE = 3 };
 
-static inline int cost(uint32_t address, bool seq) {
-	return address >= 0x03000000 && address < 0x03200000 ? COST_ROM : seq ? COST_NEXT : COST_OTHER;
+// MADAM's register 0x0C sets how long the ROM and the slow devices take. A read of the byte-wide ROM is always four
+// bytes long.
+static int slowCost(struct Tdo* t, uint32_t address, bool seq, bool write) {
+	uint32_t const slack = t->madam.regs[3];
+	if (address < 0x03100000) {
+		return 4 * ((int) (slack & 31) + 2) + 3;
+	}
+	if (address < 0x03200000) {
+		return (int) (slack >> (address & 0x40000 ? 5 : 10) & 31) + 2 + 3;
+	}
+	if (address < 0x03300000) {
+		return write ? 6 : 7;     // the VRAM's serial port
+	}
+	return !seq ? COST_OTHER : address < 0x03400000 ? 2 : 3;
+}
+
+static inline int cost(struct Tdo* t, uint32_t address, bool seq, bool write) {
+	bool const idle = t->cpu.idle;
+	t->cpu.idle = false;
+	if (address < TDO_RAM_SIZE && !t->overlay) {
+		return seq ? COST_NEXT : idle ? COST_AFTER_IDLE : COST_OTHER;
+	}
+	return slowCost(t, address, seq, write);
 }
 
 static inline uint32_t rotate(uint32_t v, unsigned by) { return by ? v >> by | v << (32 - by) : v; }
 
 static inline uint32_t busRead(struct Tdo* t, uint32_t address, int size, bool seq) {
-	t->cpu.time += cost(address, seq);
+	t->cpu.time += cost(t, address, seq, false);
 	uint32_t const word = address < TDO_RAM_SIZE && t->plainRam ? t->ram[address >> 2] : tdoRead(t, address & ~3u);
 	// A word from an address between words comes rotated; a byte is the one the address names, the top one first
 	return size == 4 ? rotate(word, (address & 3) * 8) : word >> (24 - (address & 3) * 8) & 0xFF;
 }
 
 static inline void busWrite(struct Tdo* t, uint32_t address, uint32_t value, int size, bool seq) {
-	t->cpu.time += cost(address, seq);
+	t->cpu.time += cost(t, address, seq, true);
 	uint32_t mask = 0xFFFFFFFF;
 	if (size == 1) {
 		// The byte is on all four lanes
@@ -82,7 +103,7 @@ static void watch(struct Tdo* t, uint32_t address) {
 
 static inline uint32_t busFetch(struct Tdo* t, uint32_t address) {
 	watch(t, address);
-	t->cpu.time += cost(address, t->cpu.fetchSeq);
+	t->cpu.time += cost(t, address, t->cpu.fetchSeq, false);
 	t->cpu.fetchSeq = true;
 	return busCode(t, address);
 }
@@ -96,7 +117,7 @@ static inline uint32_t busFetch(struct Tdo* t, uint32_t address) {
 #define ARM_READ busRead
 #define ARM_WRITE busWrite
 #define ARM_FETCH(t, address, thumb) busFetch(t, address)
-#define ARM_IDLE(t) ((void) ((t)->cpu.time += CYCLE))
+#define ARM_IDLE(t) ((void) ((t)->cpu.time += CYCLE, (t)->cpu.idle = true))
 #define ARM_CODE16(t, address) 0
 #define ARM_CODE32(t, address) busCode(t, address)
 #define ARM_JUMPED(t, pc) ((void) (pc))
