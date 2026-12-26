@@ -119,15 +119,27 @@ void tdoWrite(struct Tdo* t, uint32_t address, uint32_t value, uint32_t mask) {
 
 // --- Running
 
-void tdoPower(struct Tdo* t) {
-	memset(t, 0, offsetof(struct Tdo, savedEnd));
+static void start(struct Tdo* t, bool watchdog) {
 	t->overlay = true;
-	clioReset(t);
+	t->bitten = t->reset = t->abort = false;
+	clioReset(t, watchdog);
 	madamReset(t);
 	dspReset(t);
 	videoReset(t);
 	driveReset(t);
 	cpuReset(t);
+}
+
+void tdoPower(struct Tdo* t) {
+	memset(t, 0, offsetof(struct Tdo, savedEnd));
+	start(t, false);
+}
+
+// The watchdog's reset is the same, but for what is in memory
+static void watchdogReset(struct Tdo* t) {
+	tdoLog(t, "the watchdog resets the console");
+	memset(t, 0, offsetof(struct Tdo, nvram));
+	start(t, true);
 }
 
 static int64_t earlier(int64_t a, int64_t b) { return a < b ? a : b; }
@@ -162,6 +174,10 @@ void tdoRunField(struct Tdo* t) {
 		}
 		if (due >= t->video.lineAt) {
 			videoLine(t);
+		}
+		if (t->bitten) {
+			watchdogReset(t);
+			break;
 		}
 	}
 }
@@ -200,7 +216,7 @@ bool tdoLoadState(struct Tdo* t, const void* data, size_t size) {
 	d->commandLength %= sizeof(d->command);
 	d->statusLength = d->statusLength > sizeof(d->status) ? sizeof(d->status) : d->statusLength;
 	d->statusRead = d->statusRead > d->statusLength ? d->statusLength : d->statusRead;
-	d->sectorSize = d->sectorSize > sizeof(d->data) || !d->sectorSize ? 2048 : d->sectorSize;
+	d->sectorSize = d->sectorSize > 2352 || !d->sectorSize ? 2048 : d->sectorSize;
 	d->dataLength = d->dataLength > sizeof(d->data) ? sizeof(d->data) : d->dataLength;
 	d->dataRead = d->dataRead > d->dataLength ? d->dataLength : d->dataRead;
 	d->speed = d->speed == 2 ? 2 : 1;

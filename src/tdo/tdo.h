@@ -156,10 +156,11 @@ struct TdoDrive {
 	uint8_t changed;              // the ROM's check of the disc hasn't seen it yet
 	uint8_t mediaChanged;
 	uint16_t sectorSize;
+	bool subcode;                 // 96 bytes of it after each sector
 	int32_t lba;
 	uint32_t sectors;             // left to read
 	int64_t sectorAt;
-	uint8_t data[2352];
+	uint8_t data[2352 + 96];
 	uint16_t dataLength, dataRead;
 };
 
@@ -176,6 +177,7 @@ struct Tdo {
 	bool overlay;                 // the ROM answers at address 0, until something is written there
 	bool abort;                   // the CPU's access is refused: it takes a data abort
 	bool reset;                   // the CPU starts again after this instruction
+	bool bitten;                  // the watchdog resets everything
 	bool plainRam;                // it doesn't, and the memory is set up as it is: 2 MB of DRAM, then the VRAM
 	uint8_t nvram[TDO_NVRAM_SIZE];
 	uint32_t ram[TDO_RAM_SIZE / 4];  // DRAM, then VRAM; words as the ARM sees them
@@ -235,7 +237,7 @@ void cpuRun(struct Tdo* t);       // until t->deadline
 
 // ---- clio.c
 
-void clioReset(struct Tdo* t);
+void clioReset(struct Tdo* t, bool watchdog);
 uint32_t clioRead(struct Tdo* t, uint32_t offset);
 void clioWrite(struct Tdo* t, uint32_t offset, uint32_t value);
 void clioIrq(struct Tdo* t, enum TdoIrq irq);
@@ -279,7 +281,7 @@ void videoSportWrite(struct Tdo* t, uint32_t offset, uint32_t value);
 
 void driveReset(struct Tdo* t);
 void driveStop(struct Tdo* t);
-void driveDisc(struct Tdo* t);    // the disc was changed
+void driveDisc(struct Tdo* t, bool open);    // the disc was changed, or the tray opened
 void driveCommand(struct Tdo* t, uint8_t value);
 uint8_t driveStatus(struct Tdo* t);
 uint8_t driveData(struct Tdo* t);

@@ -8,6 +8,8 @@
 //   -l          the machine's log on stderr
 //   -p EVERY    where the CPU is, every so many fields
 //   -a SOUND    the sound: 44,100 Hz, 16-bit stereo, with no header
+//   -N FILE     the battery's memory: read before the run if it is there, and written after it
+//   -D FIELD,DISC   opens the tray at this field, and closes it with this disc 120 fields later
 //   -t          hashes the memory too at the end, and checks that a state halfway replays the same
 
 #include "tdo/tdo.h"
@@ -68,12 +70,13 @@ static bool loadRom(const char* path, uint32_t* rom, int* which) {
 }
 
 int main(int argc, char** argv) {
-	const char *disc = NULL, *kanji = NULL, *shot = NULL, *dump = NULL, *sound = NULL;
+	const char *disc = NULL, *kanji = NULL, *shot = NULL, *dump = NULL, *sound = NULL, *nvram = NULL, *second = NULL;
+	int secondAt = -1;
 	int fields = 600, every = 0, option;
 	bool replay = false;
 	int sample = 0;
 
-	while ((option = getopt(argc, argv, "d:k:n:s:e:m:b:ltp:a:")) != -1) {
+	while ((option = getopt(argc, argv, "d:k:n:s:e:m:b:ltp:a:N:D:")) != -1) {
 		switch (option) {
 		case 'd': disc = optarg; break;
 		case 'k': kanji = optarg; break;
@@ -90,6 +93,11 @@ int main(int argc, char** argv) {
 		case 'l': t.log = toStderr; break;
 		case 'p': sample = atoi(optarg); break;
 		case 'a': sound = optarg; break;
+		case 'N': nvram = optarg; break;
+		case 'D':
+			secondAt = atoi(optarg);
+			second = strchr(optarg, ',');
+			break;
 		case 't': replay = true; break;
 		default: return 2;
 		}
@@ -107,6 +115,11 @@ int main(int argc, char** argv) {
 	}
 	t.padCount = 1;
 	tdoPower(&t);
+	FILE* const kept = nvram ? fopen(nvram, "rb") : NULL;
+	if (kept) {
+		printf("%zu bytes in the battery's memory\n", fread(t.nvram, 1, sizeof(t.nvram), kept));
+		fclose(kept);
+	}
 	uint8_t* const state = malloc(tdoStateSize());
 	uint32_t last = 0, all = 0, allFromHalf = 0;
 	FILE* const pcm = sound ? fopen(sound, "wb") : NULL;
@@ -116,6 +129,13 @@ int main(int argc, char** argv) {
 			if (i == fields / 2 && !pass) {
 				tdoSaveState(&t, state);
 				allFromHalf = all = 0;
+			}
+			if (second && !pass && (i == secondAt || i == secondAt + 120)) {
+				if (t.disc) {
+					discClose(t.disc);
+				}
+				t.disc = i == secondAt ? NULL : discOpen(second + 1);
+				driveDisc(&t, i == secondAt);
 			}
 			t.pads[0] = pressed(i);
 			tdoRunField(&t);
@@ -149,6 +169,11 @@ int main(int argc, char** argv) {
 				all = 0;
 			}
 		}
+	}
+	FILE* const battery = nvram ? fopen(nvram, "wb") : NULL;
+	if (battery) {
+		fwrite(t.nvram, 1, sizeof(t.nvram), battery);
+		fclose(battery);
 	}
 	if (pcm) {
 		fclose(pcm);

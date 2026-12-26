@@ -5,7 +5,10 @@
 // The CD drive (Matsushita's CR-560-B): commands of seven bytes in, an answer of a few bytes out, and
 // sectors as they come round. The commands are from MAME 0.289's notes on it and what the ROMs expect.
 //
-// TODO (milestone 3): CD audio, subcode, the tray, and seek times.
+// CD audio is only more sectors: the console's own player reads them with their subcode and plays them through the
+// DSP.
+//
+// TODO: the drive playing a disc by itself (0x0E, 0x0F), and seek times.
 
 #include "tdo.h"
 #include "disc.h"
@@ -30,6 +33,7 @@ void driveReset(struct Tdo* t) {
 	struct TdoDrive* const d = &t->drive;
 	d->statusAt = d->sectorAt = TDO_NEVER;
 	d->sectorSize = 2048;
+	d->subcode = false;
 	d->speed = 1;
 	d->mediaChanged = d->changed = t->disc != NULL;
 	d->flags = FLAG_DOOR | (t->disc ? FLAG_DISC | FLAG_SPINNING | FLAG_READY : 0);
@@ -45,13 +49,14 @@ void driveStop(struct Tdo* t) {
 	d->dataLength = d->dataRead = 0;
 }
 
-void driveDisc(struct Tdo* t) {
+void driveDisc(struct Tdo* t, bool open) {
 	struct TdoDrive* const d = &t->drive;
-	d->flags = FLAG_DOOR | (d->flags & FLAG_DOUBLE) | (t->disc ? FLAG_DISC | FLAG_SPINNING | FLAG_READY : 0);
+	d->flags = (open ? 0 : FLAG_DOOR) | (d->flags & FLAG_DOUBLE) | (t->disc ? FLAG_DISC | FLAG_SPINNING | FLAG_READY : 0);
 	d->sectors = 0;
 	d->sectorAt = TDO_NEVER;
 	d->dataLength = d->dataRead = 0;
-	d->mediaChanged = d->changed = true;
+	// (The tray closing is what it reports)
+	d->mediaChanged = d->changed = !open;
 }
 
 static void leadOut(struct Tdo* t, uint8_t msf[3], struct Toc* toc) {
@@ -85,8 +90,10 @@ static int answer(struct Tdo* t, uint8_t* out) {
 		return 0;
 	case 0x09:
 		if (in[1] == 0) {
+			// The kind of sector, its size, and with bit 6 its subcode after it
 			int const size = in[3] << 8 | in[4];
-			d->sectorSize = size > 0 && size <= (int) sizeof(d->data) ? size : 2048;
+			d->sectorSize = size > 0 && size <= 2352 ? size : 2048;
+			d->subcode = in[5] & 0x40;
 		} else if (in[1] == 3) {
 			d->speed = in[2] & 0x80 ? 2 : 1;
 			d->flags = (d->flags & ~FLAG_DOUBLE) | (d->speed == 2 ? FLAG_DOUBLE : 0);
@@ -125,6 +132,25 @@ static int answer(struct Tdo* t, uint8_t* out) {
 			leadOut(t, msf, &toc);
 			memcpy(out, (const uint8_t[]) { 0, msf[0], msf[1], msf[2], 0, 0 }, 6);
 			return 6;
+		}
+		return 0;
+	case 0x87:
+		// Where the last sector read was, by its subcode Q. (The ROM takes ten bytes; their order is a guess: the
+		// FZ-10's player asks for them, and shows the right time without them)
+		if (needDisc(t)) {
+			uint8_t pw[96] = { 0 }, q[12] = { 0 };
+			discReadPw(t->disc, d->lba > 0 ? d->lba - 1 : 0, pw);
+			for (int i = 0; i < 96; i++) {
+				q[i >> 3] |= (pw[i] >> 6 & 1) << (7 - (i & 7));
+			}
+			out[0] = 0x80;
+			out[1] = (uint8_t) (q[0] << 4 | q[0] >> 4);
+			static const uint8_t order[] = { 1, 2, 7, 8, 9, 3, 4, 5 };
+			for (int i = 0; i < 8; i++) {
+				uint8_t const v = q[order[i]];
+				out[2 + i] = v == 0xAA ? v : (uint8_t) ((v >> 4) * 10 + (v & 15));
+			}
+			return 10;
 		}
 		return 0;
 	case 0x8B:
@@ -212,9 +238,14 @@ void driveRun(struct Tdo* t) {
 		}
 		uint8_t raw[2352 + 96];
 		discReadRaw(t->disc, d->lba++, raw);
-		// A data sector's own bytes come after its sync and header
-		memcpy(d->data, d->sectorSize == 2048 ? raw + 16 : raw, d->sectorSize);
+		// The size says what is left out: the sync, the header, and a Mode 2 sector's subheader
+		int const from = d->sectorSize > 2340 ? 0 : d->sectorSize > 2336 ? 12 : d->sectorSize == 2048 && raw[15] == 2 ? 24 : 16;
+		memcpy(d->data, raw + from, d->sectorSize);
 		d->dataLength = d->sectorSize;
+		if (d->subcode) {
+			memcpy(d->data + d->sectorSize, raw + 2352, 96);
+			d->dataLength += 96;
+		}
 		d->dataRead = 0;
 		if (!--d->sectors) {
 			d->statusAt = t->now + ANSWER_TIME;

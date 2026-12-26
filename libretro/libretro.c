@@ -31,10 +31,15 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "system", { { "auto", "Auto" }, { "fz10", "Panasonic FZ-10" }, { "fz1", "Panasonic FZ-1" }, { "goldstar", "Goldstar GDO-101M" },
 			{ "try", "Sanyo TRY (Japan)" }, { "fz1j", "Panasonic FZ-1 (Japan)" }, { "fz10j", "Panasonic FZ-10 (Japan)" },
 			{ "fz10e", "Panasonic FZ-10 (Europe)" }, { "fz1e", "Panasonic FZ-1 (Europe)" }, { NULL, NULL } }, "auto" },
+	{ "arq_3do_pads", "Control Pads", NULL,
+		"How many pads are plugged in, each into the one before it. Some games are for more than two.",
+		NULL, "input", { { "1", NULL }, { "2", NULL }, { "3", NULL }, { "4", NULL }, { "5", NULL }, { "6", NULL }, { "7", NULL }, { "8", NULL },
+			{ NULL, NULL } }, "2" },
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
 };
 static struct retro_core_option_v2_category categories[] = {
 	{ "system", "System", "The console." },
+	{ "input", "Input", "The control pads." },
 	{ NULL, NULL, NULL },
 };
 static struct retro_core_options_v2 options = { categories, optionDefinitions };
@@ -52,7 +57,15 @@ static const struct {
 	{ RETRO_DEVICE_ID_JOYPAD_L, TDO_L, "Left Shift" }, { RETRO_DEVICE_ID_JOYPAD_R, TDO_R, "Right Shift" },
 	{ RETRO_DEVICE_ID_JOYPAD_START, TDO_PLAY, "P (Play/Pause)" }, { RETRO_DEVICE_ID_JOYPAD_SELECT, TDO_STOP, "X (Stop)" },
 };
-enum { BUTTONS = sizeof(buttons) / sizeof(*buttons), PADS = 2 };
+enum { BUTTONS = sizeof(buttons) / sizeof(*buttons), PADS = 8 };
+static int padsIn = 2;
+
+static void readOptions(void) {
+	optionsRefresh(environ_cb);
+	const char* const pads = optionValue(environ_cb, "arq_3do_pads");
+	int const n = pads ? atoi(pads) : 2;
+	padsIn = n >= 1 && n <= PADS ? n : 2;
+}
 
 static void giveDescriptors(void) {
 	static struct retro_input_descriptor d[PADS * BUTTONS + 1];
@@ -63,13 +76,86 @@ static void giveDescriptors(void) {
 }
 
 static void readInput(void) {
-	tdo.padCount = PADS;
-	for (int pad = 0; pad < PADS; pad++) {
+	tdo.padCount = padsIn;
+	for (int pad = 0; pad < padsIn; pad++) {
 		tdo.pads[pad] = 0;
 		for (int i = 0; i < BUTTONS; i++) {
 			tdo.pads[pad] |= input_state_cb(pad, RETRO_DEVICE_JOYPAD, 0, buttons[i].id) ? buttons[i].button : 0;
 		}
 	}
+}
+
+// --- Discs, and swapping them
+
+static char imagePath[4096];  // the one loaded, maybe a list
+static int listed;            // discs it names
+static char added[16][4096];  // and those the frontend adds
+static int discs, discIndex;
+static bool trayOpen;
+
+static void closeDisc(void) {
+	if (tdo.disc) {
+		discClose(tdo.disc);
+		tdo.disc = NULL;
+	}
+}
+
+static bool setEject(bool eject) {
+	if (eject == trayOpen) {
+		return true;
+	}
+	trayOpen = eject;
+	closeDisc();
+	if (!eject && discIndex < discs) {
+		const char* const path = discIndex < listed ? imagePath : added[discIndex - listed];
+		tdo.disc = !path[0] ? NULL : discIndex < listed ? discOpenIndex(path, discIndex) : discOpen(path);
+	}
+	if (loaded) {
+		driveDisc(&tdo, eject);
+	}
+	return true;
+}
+
+static bool getEject(void) { return trayOpen; }
+static unsigned getImageIndex(void) { return (unsigned) discIndex; }
+static unsigned getImages(void) { return (unsigned) discs; }
+
+// (One past the last is no disc)
+static bool setImageIndex(unsigned index) {
+	if (!trayOpen || index > (unsigned) discs) {
+		return false;
+	}
+	discIndex = (int) index;
+	return true;
+}
+
+static bool replaceImage(unsigned index, const struct retro_game_info* info) {
+	if (index < (unsigned) listed || index >= (unsigned) discs) {
+		return false;
+	}
+	snprintf(added[index - (unsigned) listed], sizeof(*added), "%s", info && info->path ? info->path : "");
+	return true;
+}
+
+static bool addImage(void) {
+	if (discs - listed >= (int) (sizeof(added) / sizeof(*added))) {
+		return false;
+	}
+	added[discs++ - listed][0] = 0;
+	return true;
+}
+
+static bool firstDisc(const char* path) {
+	discs = listed = discIndex = 0;
+	trayOpen = false;
+	if (!path) {
+		return true;
+	}
+	snprintf(imagePath, sizeof(imagePath), "%s", path);
+	int const count = discCount(path);
+	discs = listed = count > 0 ? count : 1;
+	tdo.disc = discOpenIndex(path, 0);
+	return tdo.disc != NULL;
 }
 
 // --- The frontend
@@ -80,6 +166,10 @@ void retro_set_environment(retro_environment_t cb) {
 	cb(RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME, &noGame);
 	arqVfsSetup(cb);
 	optionsGive(cb, &options);
+	static struct retro_disk_control_callback discControl = {
+		setEject, getEject, getImageIndex, setImageIndex, getImages, replaceImage, addImage,
+	};
+	cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE, &discControl);
 	struct retro_log_callback log;
 	logger = cb(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log) ? log.log : NULL;
 }
@@ -120,7 +210,7 @@ void retro_run(void) {
 	input_poll_cb();
 	bool updated = false;
 	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
-		optionsRefresh(environ_cb);
+		readOptions();
 	}
 	readInput();
 	tdoRunField(&tdo);
@@ -193,7 +283,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)) {
 		return false;
 	}
-	optionsRefresh(environ_cb);
+	readOptions();
 	const char* const option = optionValue(environ_cb, "arq_3do_bios");
 	const char* const wanted = option ? option : "auto";
 	int const rom = findRoms(wanted);
@@ -208,7 +298,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		arqLoadError(environ_cb, logger, "arq3DO", "without the characters' ROM (panafz1j-kanji.bin), Japanese text is missing");
 	}
 	tdo.pal = tdoRoms[rom].pal;
-	if (game && game->path && !(tdo.disc = discOpen(game->path))) {
+	if (!firstDisc(game ? game->path : NULL)) {
 		arqLoadError(environ_cb, logger, "arq3DO", "the disc can't be read");
 		return false;
 	}
@@ -224,10 +314,7 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 }
 
 void retro_unload_game(void) {
-	if (tdo.disc) {
-		discClose(tdo.disc);
-		tdo.disc = NULL;
-	}
+	closeDisc();
 	loaded = false;
 }
 

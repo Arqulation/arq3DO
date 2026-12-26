@@ -45,7 +45,7 @@ enum {
 
 // The expansion bus's control bits
 // Why the ARM started, as the ROMs look for it (1 is the power switch)
-enum { CSTAT_RESTART = 0x02, CSTAT_DISC_CHECK = 0x40 };
+enum { CSTAT_POWER = 0x01, CSTAT_WATCHDOG = 0x02, CSTAT_RESTART = 0x10, CSTAT_DISC_DONE = 0x20, CSTAT_DISC_CHECK = 0x40 };
 enum { EXPANSION_ARM = 0x80, EXPANSION_BUSY = 0x400, EXPANSION_DMA = 0x800, EXPANSION_WRITABLE = 0xCA80 };
 enum { DMA_ENABLE_EXPANSION = 1 << 20 };
 // A device's poll register: three interrupt enables, and what they are for
@@ -57,8 +57,8 @@ enum { TIMER_ON = 1, TIMER_RELOAD = 2, TIMER_CASCADE = 4 };
 // it 16 us exactly.
 static int64_t tick(const struct Tdo* t) { return t->clio.slack + 64; }
 
-void clioReset(struct Tdo* t) {
-	t->clio.cstat = 1;            // (the reset was the power coming on)
+void clioReset(struct Tdo* t, bool watchdog) {
+	t->clio.cstat = watchdog ? CSTAT_WATCHDOG : CSTAT_POWER;
 	t->clio.vint[0] = t->clio.vint[1] = 0x7FF;
 	t->clio.slack = 336;
 	t->clio.expansion = EXPANSION_ARM;
@@ -232,15 +232,12 @@ void clioWrite(struct Tdo* t, uint32_t offset, uint32_t value) {
 		c->vint[offset == REG_VINT1] = value;
 		return;
 	case REG_CSTAT:
-		// Two bits start the ARM again from the ROM, with everything in memory as it was; the ROM then finds out
-		// why here. A driver that sees the disc change asks for the first, and the ROM's check of the disc returns to
-		// it; the second is the way out of a crash. (Which bit of 0x30 and of 0x88 does it isn't known.)
-		c->cstat = value;
-		if (value & 0x20) {
-			c->cstat = CSTAT_DISC_CHECK;
-			t->reset = true;
-		} else if (value & 0x08) {
-			c->cstat = CSTAT_RESTART;
+		// Why the last reset was; a 0 written takes a cause away. Bit 4 starts the ARM again from the ROM, with
+		// everything in memory as it was, and with bit 5 that is for a changed disc: a driver that sees one asks for
+		// this, and the ROM's check of the disc returns to it.
+		c->cstat &= value & (CSTAT_POWER | CSTAT_WATCHDOG | CSTAT_DISC_CHECK);
+		if (value & CSTAT_RESTART) {
+			c->cstat |= value & CSTAT_DISC_DONE ? CSTAT_DISC_CHECK : 0;
 			t->reset = true;
 		}
 		return;
@@ -264,6 +261,11 @@ void clioWrite(struct Tdo* t, uint32_t offset, uint32_t value) {
 	case REG_ADBIO:
 		// The top half of the byte says which of the bottom half's lines CLIO drives
 		c->adbio = value & 0xFF;
+		// Line 3 driven high makes the watchdog bite, which resets everything: the ROMs do so for a new disc
+		if ((value & 0x88) == 0x88) {
+			t->bitten = true;
+			tdoDue(t, t->cpu.time);
+		}
 		return;
 	case REG_TIMER_CONTROL: case REG_TIMER_CONTROL + 4: case REG_TIMER_CONTROL + 8: case REG_TIMER_CONTROL + 12: {
 		uint64_t const bits = (uint64_t) value << (offset & 8 ? 32 : 0);
