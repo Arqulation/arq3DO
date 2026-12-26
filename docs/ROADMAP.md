@@ -40,3 +40,5 @@ Each of these is a guess in the code, marked there, until a test settles it.
 - What the drive answers when asked where it is (command 0x87).
 - The shape of CLIO's random numbers.
 - The first word that the player bus brings in.
+- Three lines of noise at the very top of one animated game's pictures: it clears its screens from a third one, whose
+  start its own code has written a table over. A television would hide them; not compared with a console.
