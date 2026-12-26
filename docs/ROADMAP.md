@@ -12,8 +12,10 @@ and isn't planned.
    and the pixel processor; src/tdo/madam.c has the matrix unit's vector multiplies and projection;
    the six discs tried reach their titles or demos, with sound) The matrix unit's other processes. First games in play: three were
    played with scripted presses, a fighting game, a polygon shooter and a first-person shooter.
-3. **Sound, controllers, saves.** (started: src/tdo/dsp.c has the DSP and its DMA channels) CD audio, the player bus as it really is, NVRAM
-   files, disc changes for games on more than one disc, the other pads.
+3. **Sound, controllers, saves.** (started: src/tdo/dsp.c has the DSP and its DMA channels; the console's own player
+   plays audio CDs; a disc can be changed while it runs, which resets the console as the ROMs ask for; the battery's
+   memory is the frontend's save file; one to eight control pads) To do: a game's own save written and read back, a game
+   on more than one disc carried on with its second, the drive's commands for playing a disc by itself.
 4. **Timing.** What each access costs, the bus shared between the ARM, cels, display and DMA; aborts for memory
    a program may not touch; interpolation in AMY. Then the whole library.
 5. **Speed on the RK3566.** Measure the interpreter first. A recompiler only if the numbers call for it.
@@ -33,6 +35,7 @@ Each of these is a guess in the code, marked there, until a test settles it.
 - What cel.c lists at its top: a slanted edge's exact pixels, a colour that sets its own multiplier, the "Maria" flag.
 - What madam.c lists above the matrix unit: its times, rounding, and a division by zero.
 - What a result of black is written as when the control block doesn't ask for black (now the lowest bit of red).
-- Which bits written to CLIO's status register restart the ARM.
+- The watchdog running out by itself, after about four seconds without a write to it: only the forced one is there.
+- What the drive answers when asked where it is (command 0x87).
 - The shape of CLIO's random numbers.
 - The first word that the player bus brings in.
