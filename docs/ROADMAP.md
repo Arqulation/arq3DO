@@ -26,7 +26,9 @@ and isn't planned.
    slowest second is still near full speed on a Cortex-A55. In the one profiled, drawing takes the largest share, then
    the sound's processor and the picture's lines.
 6. **The light gun, mouse and flight stick; then the arcade boards built on the console.** (started: src/tdo/madam.c has
-   what each answers the console, as the drivers in the consoles' ROMs and on a disc read it)
+   what each answers the console, as the drivers in the consoles' ROMs and on a disc read it;
+   those drivers read all three right, and a light-gun game's menu is played with the gun) To do: a game with the mouse or the
+   flight stick, two guns, a gun on a PAL console.
 
 ## Not known yet
 
