@@ -6,6 +6,7 @@
 // The machine without a frontend: runs so many fields and prints the picture's hash each time it changes.
 //   -e EVERY    a picture (NAME-FIELD.ppm) every so many fields; without it, one of the last field
 //   -l          the machine's log on stderr
+//   -S          the speed over each 300 fields, and the slowest 60 (host time; in percent of the console's)
 //   -p EVERY    where the CPU is, every so many fields
 //   -a SOUND    the sound: 44,100 Hz, 16-bit stereo, with no header
 //   -N FILE     the battery's memory: read before the run if it is there, and written after it
@@ -73,10 +74,10 @@ int main(int argc, char** argv) {
 	const char *disc = NULL, *kanji = NULL, *shot = NULL, *dump = NULL, *sound = NULL, *nvram = NULL, *second = NULL;
 	int secondAt = -1;
 	int fields = 600, every = 0, option;
-	bool replay = false;
+	bool replay = false, speed = false;
 	int sample = 0;
 
-	while ((option = getopt(argc, argv, "d:k:n:s:e:m:b:ltp:a:N:D:")) != -1) {
+	while ((option = getopt(argc, argv, "d:k:n:s:e:m:b:ltSp:a:N:D:")) != -1) {
 		switch (option) {
 		case 'd': disc = optarg; break;
 		case 'k': kanji = optarg; break;
@@ -99,6 +100,7 @@ int main(int argc, char** argv) {
 			second = strchr(optarg, ',');
 			break;
 		case 't': replay = true; break;
+		case 'S': speed = true; break;
 		default: return 2;
 		}
 	}
@@ -124,6 +126,8 @@ int main(int argc, char** argv) {
 	uint32_t last = 0, all = 0, allFromHalf = 0;
 	FILE* const pcm = sound ? fopen(sound, "wb") : NULL;
 	clock_t const start = clock();
+	clock_t second60 = start, part = start, slowest = 0;
+	int slowestAt = 0;
 	for (int pass = 0; pass < (replay ? 2 : 1); pass++) {
 		for (int i = pass ? fields / 2 : 0; i < fields; i++) {
 			if (i == fields / 2 && !pass) {
@@ -149,6 +153,18 @@ int main(int argc, char** argv) {
 				printf("field %5d  %08x  pc %08x\n", i, hash, t.cpu.r[15] - 4);
 			}
 			last = hash;
+			if (speed && !pass && i % 60 == 59) {
+				clock_t const now = clock();
+				if (now - second60 > slowest) {
+					slowest = now - second60;
+					slowestAt = i - 59;
+				}
+				second60 = now;
+				if (i % 300 == 299) {
+					printf("speed %5d: %.0f%%\n", i - 299, 300 / 59.94 * CLOCKS_PER_SEC / (double) (now - part) * 100);
+					part = now;
+				}
+			}
 			if (sample && !pass && i % sample == 0) {
 				printf("at %d: pc %08x lr %08x cpsr %08x\n", i, t.cpu.r[15] - 4, t.cpu.r[14], t.cpu.cpsr);
 			}
@@ -164,6 +180,9 @@ int main(int argc, char** argv) {
 		} else {
 			allFromHalf = memory;
 			printf("end: pc %08x cpsr %08x, everything %08x, %.2f s\n", t.cpu.r[15] - 4, t.cpu.cpsr, memory, (double) (clock() - start) / CLOCKS_PER_SEC);
+			if (speed && slowest) {
+				printf("slowest: %.0f%% from field %d\n", 60 / 59.94 * CLOCKS_PER_SEC / (double) slowest * 100, slowestAt);
+			}
 			if (replay) {
 				tdoLoadState(&t, state, tdoStateSize());
 				all = 0;

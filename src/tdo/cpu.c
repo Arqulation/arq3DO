@@ -43,7 +43,13 @@ static inline uint32_t rotate(uint32_t v, unsigned by) { return by ? v >> by | v
 
 static inline uint32_t busRead(struct Tdo* t, uint32_t address, int size, bool seq) {
 	t->cpu.time += cost(t, address, seq, false);
-	uint32_t const word = address < TDO_RAM_SIZE && t->plainRam ? t->ram[address >> 2] : tdoRead(t, address & ~3u);
+	uint32_t word;
+	if (address < TDO_RAM_SIZE && t->plainRam) {
+		word = t->ram[address >> 2];
+	} else {
+		t->loop.changed = true;
+		word = tdoRead(t, address & ~3u);
+	}
 	// A word from an address between words comes rotated; a byte is the one the address names, the top one first
 	return size == 4 ? rotate(word, (address & 3) * 8) : word >> (24 - (address & 3) * 8) & 0xFF;
 }
@@ -58,9 +64,12 @@ static inline void busWrite(struct Tdo* t, uint32_t address, uint32_t value, int
 	}
 	if (address < TDO_RAM_SIZE && t->plainRam) {
 		uint32_t* const word = &t->ram[address >> 2];
-		*word = (*word & ~mask) | (value & mask);
+		value = (*word & ~mask) | (value & mask);
+		t->loop.changed |= value != *word;
+		*word = value;
 		return;
 	}
+	t->loop.changed = true;
 	tdoWrite(t, address & ~3u, value, mask);
 }
 
@@ -108,6 +117,35 @@ static inline uint32_t busFetch(struct Tdo* t, uint32_t address) {
 	return busCode(t, address);
 }
 
+// Waiting: a loop that comes round with every register as it was, having changed nothing in memory and touched no
+// hardware, does the same again until something else happens. The turns that end before the next thing due are
+// counted instead of run, so that nothing comes out differently. One try each time the CPU gets to run.
+static void waiting(struct Tdo* t) {
+	struct TdoCpu* const cpu = &t->cpu;
+	if (!t->loop.seen) {
+		t->loop.seen = true;
+		t->loop.cpu = *cpu;
+		return;
+	}
+	t->loop.off = true;
+	int64_t const turn = cpu->time - t->loop.cpu.time, left = t->deadline - 1 - cpu->time;
+	if (left >= turn && cpu->idle == t->loop.cpu.idle && !memcmp(cpu, &t->loop.cpu, offsetof(struct TdoCpu, time))) {
+		cpu->time += left / turn * turn;
+	}
+}
+
+static inline void jumped(struct Tdo* t, uint32_t pc) {
+	if (t->loop.off) {
+		return;
+	}
+	if (pc != t->loop.pc || t->loop.changed) {
+		t->loop.pc = pc;
+		t->loop.changed = t->loop.seen = false;
+		return;
+	}
+	waiting(t);
+}
+
 #define ARM(name) arm60_##name
 #define ARM_V3 1
 #define ARM_FIQ 1
@@ -120,7 +158,7 @@ static inline uint32_t busFetch(struct Tdo* t, uint32_t address) {
 #define ARM_IDLE(t) ((void) ((t)->cpu.time += CYCLE, (t)->cpu.idle = true))
 #define ARM_CODE16(t, address) 0
 #define ARM_CODE32(t, address) busCode(t, address)
-#define ARM_JUMPED(t, pc) ((void) (pc))
+#define ARM_JUMPED(t, pc) jumped(t, pc)
 #define ARM_FETCH_NEEDED(t, pc, thumb) true
 #define ARM_BLOCK_ADDRESS(t, address) ((address) & ~3u)
 #define ARM_IRQ_TAKEN(t, pc) ((void) 0)
@@ -152,6 +190,8 @@ void cpuLoaded(struct Tdo* t) { arm60_Loaded(t); }
 
 void cpuRun(struct Tdo* t) {
 	struct TdoCpu* const cpu = &t->cpu;
+	t->loop.pc = 1;               // (nowhere)
+	t->loop.off = t->loop.seen = false;
 	while (t->cpu.time < t->deadline) {
 		if (t->cels.running) {
 			celRun(t);

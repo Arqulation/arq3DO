@@ -184,6 +184,11 @@ struct Tdo {
 
 	// The rest is put back by whoever loads a state
 	int64_t deadline;             // the CPU runs until then
+	struct {                      // the loop the CPU may be waiting in (cpu.c)
+		uint32_t pc;
+		bool changed, seen, off;
+		struct TdoCpu cpu;
+	} loop;
 	uint32_t rom[TDO_ROM_SIZE / 4], kanji[TDO_ROM_SIZE / 4];
 	bool hasKanji;
 	bool pal;
