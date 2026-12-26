@@ -416,10 +416,13 @@ struct Row {
 	bool empty;                   // none of its pixels covers anything
 	bool first;                   // no pixel of the cel has been drawn yet
 	int skip;                     // so many of its first pixels aren't there
+	int column;                   // the next pixel
+	int from, to;                 // no pixel before from, nor to or any after it, can be on the screen
 };
 
 // Goes along the row by so many pixels, to where the right corners of the last one are
 static inline void along(const struct TdoCels* c, struct Row* r, int count) {
+	r->column += count;
 	r->atX += r->hdx * count;
 	r->atY += r->hdy * count;
 	r->lowX += r->hdxNext * count;
@@ -456,9 +459,46 @@ static void startRow(const struct TdoCels* c, struct Row* r, int width) {
 	x[3] = x[2];
 	y[3] = y[2];
 	r->atX = r->atY = r->lowX = r->lowY = 0;
+	r->column = 0;
 	along(c, r, 0);
 	// If its ends are in one column or on one line, so is all between them
 	r->empty = (x[0] == x[1] && x[1] == x[2] && x[2] == x[3]) || (y[0] == y[1] && y[1] == y[2] && y[2] == y[3]);
+}
+
+// Narrows from and to down to the pixels that may be between 0 and last on one axis, with a few to spare. Both of the
+// row's edges go by d (12.20) from one pixel to the next, and start at a and b (16.16)
+static void clip(struct Row* r, int64_t a, int64_t b, int64_t d, int last) {
+	int64_t const low = (a < b ? a : b) * 16, high = (a < b ? b : a) * 16;
+	int64_t const past = low - ((int64_t) (last + 2) << 20), before = -high - (1 << 20);  // above 0: outside
+	int64_t from = 0, to = r->to;
+	if (!d) {
+		to = past > 0 || before > 0 ? 0 : to;
+	} else {
+		from = (d > 0 ? before / d : past / -d) - 2;
+		to = (d > 0 ? -past / d : -before / -d) + 3;
+	}
+	r->from = from > r->from ? (int) (from < r->to ? from : r->to) : r->from;
+	r->to = to < r->to ? (int) (to > 0 ? to : 0) : r->to;
+}
+
+static void clipRow(const struct TdoCels* c, const struct Mixer* m, struct Row* r, int width) {
+	r->from = 0;
+	r->to = width;
+	// (Which way the first one faces may end the cel, even one off the screen. And edges that aren't parallel
+	// could leave the screen and come back)
+	if (!(r->first && c->flags & CCB_WRONG_WAY_ENDS) && !c->hddx && !c->hddy) {
+		clip(r, r->x, r->x + c->vdx, r->hdx, m->right);
+		clip(r, r->y, r->y + c->vdy, r->hdy, m->bottom);
+	}
+}
+
+// How many of the next pixels are certainly off the screen
+static inline int offScreen(const struct Row* r, int count) {
+	if (r->column >= r->from && r->column < r->to) {
+		return 0;
+	}
+	int const until = r->column < r->from && r->from < r->to ? r->from - r->column : count;
+	return until < count ? until : count;
 }
 
 // Draws the pixel that step came to. The first one that would be drawn may end the whole cel, if it faces the wrong
@@ -547,6 +587,9 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 		startRow(c, &r, packed ? 1 << 18 : width);
 		c->cost += COST_ROW;
 		struct Strip strip = { .x = r.x, .hdx = r.hdx, .top = r.cornerY[1], .bottom = r.cornerY[2] };
+		if (!upright && !r.empty) {
+			clipRow(c, &m, &r, packed ? 1 << 18 : width);
+		}
 		if (upright) {
 			strip.top = strip.top < 0 ? 0 : strip.top;
 			strip.bottom = strip.bottom > m.bottom ? m.bottom + 1 : strip.bottom;
@@ -601,6 +644,16 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 					continue;
 				}
 				for (; count; count--) {
+					int const off = r.skip || r.empty ? 0 : offScreen(&r, count);
+					if (off) {
+						c->cost += COST_SOURCE * off;
+						s.at += kind == 1 ? (uint32_t) (off * depth) : 0;
+						along(c, &r, off);
+						count -= off;
+						if (!count) {
+							break;
+						}
+					}
 					c->cost += COST_SOURCE;
 					uint32_t const at = s.at;
 					s.at += kind == 1 ? depth : 0;
@@ -624,6 +677,15 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 			int const skipped = r.skip < width ? r.skip : width;
 			c->cost += COST_SOURCE * (r.empty ? width : skipped);
 			for (int i = r.empty ? width : skipped; i < width; i++) {
+				int const off = upright ? 0 : offScreen(&r, width - i);
+				if (off) {
+					c->cost += COST_SOURCE * off;
+					along(c, &r, off);
+					i += off;
+					if (i == width) {
+						break;
+					}
+				}
 				c->cost += COST_SOURCE;
 				if (upright ? stripMisses(&m, &strip) : !step(c, &r)) {
 					strip.column++;
