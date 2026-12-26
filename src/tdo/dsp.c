@@ -115,14 +115,11 @@ void dspFlush(struct Tdo* t, uint32_t channels) {
 
 // --- The DSP's own memory
 
-static uint16_t load(struct Tdo* t, unsigned address) {
+static uint16_t loadOther(struct Tdo* t, unsigned address) {
 	struct TdoDsp* const d = &t->dsp;
 	address &= 0x3FF;
 	if (address >= 0x300) {
 		return 0;                 // (only written from here)
-	}
-	if (address >= 0x100) {
-		return d->mem[address & 0xFF];
 	}
 	if (address >= AT_INPUT && address < AT_INPUT + TDO_DSP_INPUTS) {
 		return take(t, address - AT_INPUT);
@@ -151,13 +148,19 @@ static uint16_t load(struct Tdo* t, unsigned address) {
 	return d->ei[address];
 }
 
-static void store(struct Tdo* t, unsigned address, uint16_t value) {
-	struct TdoDsp* const d = &t->dsp;
+// Most of what a program reads is in the DSP's own memory, or what the ARM wrote below the channels
+static inline uint16_t load(struct Tdo* t, unsigned address) {
 	address &= 0x3FF;
+	if (address - 0x100 < 0x200) {
+		return t->dsp.mem[address & 0xFF];
+	}
+	return address < AT_INPUT_STATUS ? t->dsp.ei[address] : loadOther(t, address);
+}
+
+static void storeOther(struct Tdo* t, unsigned address, uint16_t value) {
+	struct TdoDsp* const d = &t->dsp;
 	if (address >= 0x300) {
 		d->eo[address & 0xFF] = value;
-	} else if (address >= 0x100) {
-		d->mem[address & 0xFF] = value;
 	}
 	switch (address) {
 	case AT_AUDLOCK:
@@ -182,9 +185,18 @@ static void store(struct Tdo* t, unsigned address, uint16_t value) {
 	}
 }
 
+static inline void store(struct Tdo* t, unsigned address, uint16_t value) {
+	address &= 0x3FF;
+	if (address - 0x100 < 0x200) {
+		t->dsp.mem[address & 0xFF] = value;
+		return;
+	}
+	storeOther(t, address, value);
+}
+
 // --- Instructions
 
-static uint16_t fetch(struct TdoDsp* d) {
+static inline uint16_t fetch(struct TdoDsp* d) {
 	uint16_t const word = d->code[d->pc];
 	d->pc = (d->pc + 1) & CODE_MASK;
 	d->clock--;
@@ -228,7 +240,7 @@ static void operands(struct Tdo* t, struct Operands* o, int wanted) {
 	}
 }
 
-static uint16_t operand(struct Tdo* t, struct Operands* o) {
+static inline uint16_t operand(struct Tdo* t, struct Operands* o) {
 	int32_t const at = o->used < o->count ? o->at[o->used++] : NUMBER;
 	return at & NUMBER ? (uint16_t) at : load(t, at);
 }

@@ -93,8 +93,10 @@ static void drawLine(struct Tdo* t, uint32_t* out) {
 	static const uint16_t pitches[8] = { 320, 384, 512, 640, 1024, 320, 320, 320 };
 	uint32_t const row = v->current + (v->row >> 1) * pitches[v->control >> 23 & 7] * 4;
 	int const shift = v->row & 1 ? 0 : 16;
+	uint32_t const* const from = tdoRam(t, row);
+	bool const whole = tdoRam(t, row + (width - 1) * 4) == from + width - 1;    // (or it goes past the end of the memory)
 	for (int x = 0; x < width; x++) {
-		uint32_t const dot = *tdoRam(t, row + x * 4) >> shift;
+		uint32_t const dot = (whole ? from[x] : *tdoRam(t, row + x * 4)) >> shift;
 		out[x] = (v->clut[dot >> 10 & 31] & 0xFF0000) | (v->clut[dot >> 5 & 31] & 0x00FF00) | (v->clut[dot & 31] & 0x0000FF);
 	}
 }
