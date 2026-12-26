@@ -59,7 +59,7 @@ add_executable(matrixtest tests/matrixtest.c)
 target_link_libraries(matrixtest arq_3do)
 
 # The libretro core, with Arqulators' libretro pieces (core options, files)
-add_library(arq_3do_libretro SHARED libretro/libretro.c)
+add_library(arq_3do_libretro SHARED libretro/libretro.c libretro/controls.c)
 if(ANDROID)
 	set_target_properties(arq_3do_libretro PROPERTIES OUTPUT_NAME arq_3do_libretro_android)
 endif()
@@ -71,7 +71,7 @@ target_link_options(arq_3do_libretro PRIVATE -Wl,--version-script=${ARQULATORS_L
 option(ARQ_3DO_APP "Build arq_3do, the standalone SDL2 app" OFF)
 if(ARQ_3DO_APP)
 	arqulators_app(arq_3do-app DESCRIPTOR ${CMAKE_CURRENT_SOURCE_DIR}/app.cmake
-		SOURCES libretro/libretro.c app/hooks.c INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/libretro
+		SOURCES libretro/libretro.c libretro/controls.c app/hooks.c INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/libretro
 		LIBS arq_3do arqulators-libretro)
 endif()
 

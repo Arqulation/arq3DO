@@ -11,6 +11,8 @@
 //   -a SOUND    the sound: 44,100 Hz, 16-bit stereo, with no header
 //   -N FILE     the battery's memory: read before the run if it is there, and written after it
 //   -D FIELD,DISC   opens the tray at this field, and closes it with this disc 120 fields later
+//   -P KIND,X,Y a mouse, gun or stick before the pad: the mouse moves so much a field, the gun points there (0 to 65535),
+//               the stick is held there (0 to 1023). Its buttons are the upper 16 bits of -b's
 //   -J          with the recompiler
 //   -H          a hash of everything a state has, after each field
 //   -t          hashes the memory too at the end, and checks that a state halfway replays the same
@@ -27,16 +29,17 @@
 #include <zlib.h>
 
 static struct Tdo t;
+static struct TdoDevice device;  // before the pad
 
 static struct Press { unsigned held; int from, to; } presses[512];
 static int pressCount;
 
-static uint16_t pressed(int field) {
+static unsigned pressed(int field) {
 	unsigned held = 0;
 	for (int i = 0; i < pressCount; i++) {
 		held |= field >= presses[i].from && field < presses[i].to ? presses[i].held : 0;
 	}
-	return (uint16_t) held;
+	return held;
 }
 
 static void toStderr(const char* text) { fprintf(stderr, "%s\n", text); }
@@ -80,7 +83,7 @@ int main(int argc, char** argv) {
 	bool replay = false, speed = false, recompiler = false, states = false;
 	int sample = 0;
 
-	while ((option = getopt(argc, argv, "d:k:n:s:e:m:b:ltSp:a:N:D:JH")) != -1) {
+	while ((option = getopt(argc, argv, "d:k:n:s:e:m:b:ltSp:a:N:D:JHP:")) != -1) {
 		switch (option) {
 		case 'd': disc = optarg; break;
 		case 'k': kanji = optarg; break;
@@ -105,6 +108,12 @@ int main(int argc, char** argv) {
 		case 't': replay = true; break;
 		case 'S': speed = true; break;
 		case 'J': recompiler = true; break;
+		case 'P': {
+			char kind = 0;
+			sscanf(optarg, "%c%*[a-z],%d,%d", &kind, &device.x, &device.y);
+			device.kind = kind == 'm' ? TDO_MOUSE : kind == 'g' ? TDO_GUN : TDO_STICK;
+			break;
+		}
 		case 'H': states = true; break;
 		default: return 2;
 		}
@@ -120,7 +129,7 @@ int main(int argc, char** argv) {
 		fprintf(stderr, "%s: not a disc\n", disc);
 		return 2;
 	}
-	t.padCount = 1;
+	t.padCount = device.kind != TDO_PAD ? 2 : 1;
 	if (recompiler) {
 		jitInit(&t);
 	}
@@ -151,7 +160,16 @@ int main(int argc, char** argv) {
 				t.disc = i == secondAt ? NULL : discOpen(second + 1);
 				driveDisc(&t, i == secondAt);
 			}
-			t.pads[0] = pressed(i);
+			unsigned const held = pressed(i);
+			t.pads[t.padCount - 1].buttons = held & 0xFFFF;
+			if (device.kind != TDO_PAD) {
+				bool const moves = device.kind == TDO_MOUSE;
+				t.pads[0].kind = device.kind;
+				t.pads[0].buttons = held >> 16;
+				t.pads[0].x = moves ? t.pads[0].x + device.x : device.x;
+				t.pads[0].y = moves ? t.pads[0].y + device.y : device.y;
+				t.pads[0].z = 512;
+			}
 			tdoRunField(&t);
 			clock_t const ran = clock();
 			uint32_t const hash = (uint32_t) crc32(0, (const uint8_t*) t.picture, tdoWidth(&t) * tdoHeight(&t) * 4);

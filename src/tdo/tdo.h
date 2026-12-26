@@ -163,6 +163,25 @@ struct TdoDrive {
 	uint16_t dataLength, dataRead;
 };
 
+// What can be plugged in, and what the player does with it
+enum TdoDeviceKind { TDO_PAD, TDO_MOUSE, TDO_GUN, TDO_STICK };
+enum { TDO_PORTS = 8 };
+enum { TDO_MOUSE_LEFT = 0x80, TDO_MOUSE_MIDDLE = 0x40, TDO_MOUSE_RIGHT = 0x20, TDO_MOUSE_SHIFT = 0x10 };
+enum { TDO_GUN_TRIGGER = 0x80, TDO_GUN_SERVICE = 0x40, TDO_GUN_COIN = 0x20, TDO_GUN_START = 0x10, TDO_GUN_HOLSTER = 0x08 };
+enum {
+	TDO_STICK_FIRE = 0x8000, TDO_STICK_A = 0x4000, TDO_STICK_B = 0x2000, TDO_STICK_C = 0x1000,
+	TDO_STICK_UP = 0x800, TDO_STICK_DOWN = 0x400, TDO_STICK_RIGHT = 0x200, TDO_STICK_LEFT = 0x100,
+	TDO_STICK_PLAY = 0x80, TDO_STICK_STOP = 0x40, TDO_STICK_L = 0x20, TDO_STICK_R = 0x10,
+};
+struct TdoDevice {
+	enum TdoDeviceKind kind;
+	uint32_t buttons;             // TDO_UP and on, or the device's own above
+	// Mouse: how far it moved and the console hasn't read yet. Gun: where in the picture it points, 0 to 65535.
+	// Stick: 0 to 1023, from the left, from the bottom, and the throttle.
+	int x, y, z;
+	bool off;                     // (the gun points past the picture)
+};
+
 struct Tdo {
 	// What a save state holds, to savedEnd
 	int64_t now;
@@ -207,7 +226,7 @@ struct Tdo {
 	bool hasKanji;
 	bool pal;
 	struct Disc* disc;
-	uint32_t pads[8];
+	struct TdoDevice pads[TDO_PORTS];  // each plugged into the one before it
 	int padCount;
 	uint32_t picture[TDO_MAX_WIDTH * TDO_MAX_HEIGHT];
 	int16_t samples[TDO_MAX_SAMPLES * 2];

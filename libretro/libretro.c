@@ -5,6 +5,7 @@
 #include "disc.h"
 #include "files.h"
 #include "options.h"
+#include "controls.h"
 #include "tdo/tdo.h"
 #include "tdo/jit.h"
 
@@ -37,64 +38,39 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Recompiler: fastest. Interpreter: runs the game one instruction at a time, with the same timing and results and no generated code; slower, for systems that don't allow generated code.",
 		NULL, "system", { { "recompiler", "Recompiler" }, { "interpreter", "Interpreter" }, { NULL, NULL } }, "recompiler" },
 #endif
-	{ "arq_3do_pads", "Control Pads", NULL,
-		"How many pads are plugged in, each into the one before it. Some games are for more than two.",
+	{ "arq_3do_pads", "Controllers", NULL,
+		"How many are plugged in, each into the one before it. Some games are for more than two.",
 		NULL, "input", { { "1", NULL }, { "2", NULL }, { "3", NULL }, { "4", NULL }, { "5", NULL }, { "6", NULL }, { "7", NULL }, { "8", NULL },
 			{ NULL, NULL } }, "2" },
+	{ "arq_3do_deadzone", "Analog Deadzone", NULL, "How far a stick moves before it counts, for the flight stick and aiming a gun.",
+		NULL, "input", { { "0%", NULL }, { "5%", NULL }, { "10%", NULL }, { "15%", NULL }, { "20%", NULL }, { "25%", NULL }, { "30%", NULL },
+			{ NULL, NULL } }, "15%" },
+	{ "arq_3do_gun_input", "Gun Input", NULL,
+		"Light Gun takes the frontend's light gun; Touchscreen aims and fires where the screen is touched; Left Stick moves the crosshair, for handhelds.",
+		NULL, "input", { { "Light Gun", NULL }, { "Touchscreen", NULL }, { "Left Stick", NULL }, { NULL, NULL } }, "Light Gun" },
+	{ "arq_3do_crosshair", "Gun Crosshair", NULL, "A crosshair where each gun points.",
+		NULL, "input", { { "On", NULL }, { "Off", NULL }, { NULL, NULL } }, "On" },
+	{ "arq_3do_mouse_sensitivity", "Mouse Sensitivity", NULL, NULL,
+		NULL, "input", { { "25%", NULL }, { "50%", NULL }, { "75%", NULL }, { "100%", NULL }, { "125%", NULL }, { "150%", NULL }, { "200%", NULL },
+			{ NULL, NULL } }, "100%" },
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
 };
 static struct retro_core_option_v2_category categories[] = {
 	{ "system", "System", "The console." },
-	{ "input", "Input", "The control pads." },
+	{ "input", "Input", "The controllers." },
 	{ NULL, NULL, NULL },
 };
 static struct retro_core_options_v2 options = { categories, optionDefinitions };
 
-// --- Input
-
-static const struct {
-	unsigned id;
-	uint32_t button;
-	const char* name;
-} buttons[] = {
-	{ RETRO_DEVICE_ID_JOYPAD_UP, TDO_UP, "Up" }, { RETRO_DEVICE_ID_JOYPAD_DOWN, TDO_DOWN, "Down" },
-	{ RETRO_DEVICE_ID_JOYPAD_LEFT, TDO_LEFT, "Left" }, { RETRO_DEVICE_ID_JOYPAD_RIGHT, TDO_RIGHT, "Right" },
-	{ RETRO_DEVICE_ID_JOYPAD_Y, TDO_A, "A" }, { RETRO_DEVICE_ID_JOYPAD_B, TDO_B, "B" }, { RETRO_DEVICE_ID_JOYPAD_A, TDO_C, "C" },
-	{ RETRO_DEVICE_ID_JOYPAD_L, TDO_L, "Left Shift" }, { RETRO_DEVICE_ID_JOYPAD_R, TDO_R, "Right Shift" },
-	{ RETRO_DEVICE_ID_JOYPAD_START, TDO_PLAY, "P (Play/Pause)" }, { RETRO_DEVICE_ID_JOYPAD_SELECT, TDO_STOP, "X (Stop)" },
-};
-enum { BUTTONS = sizeof(buttons) / sizeof(*buttons), PADS = 8 };
-static int padsIn = 2;
-
 static void readOptions(void) {
 	optionsRefresh(environ_cb);
-	const char* const pads = optionValue(environ_cb, "arq_3do_pads");
-	int const n = pads ? atoi(pads) : 2;
-	padsIn = n >= 1 && n <= PADS ? n : 2;
+	controlsOptions(environ_cb);
 	const char* const cpu = optionValue(environ_cb, "arq_3do_cpu_core");
 	bool const recompiler = !cpu || strcmp(cpu, "interpreter");
 	if (recompiler && !tdo.jit) {
 		jitInit(&tdo);
 	} else if (!recompiler) {
 		jitDeinit(&tdo);
-	}
-}
-
-static void giveDescriptors(void) {
-	static struct retro_input_descriptor d[PADS * BUTTONS + 1];
-	for (int i = 0; i < PADS * BUTTONS; i++) {
-		d[i] = (struct retro_input_descriptor) { i / BUTTONS, RETRO_DEVICE_JOYPAD, 0, buttons[i % BUTTONS].id, buttons[i % BUTTONS].name };
-	}
-	environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, d);
-}
-
-static void readInput(void) {
-	tdo.padCount = padsIn;
-	for (int pad = 0; pad < padsIn; pad++) {
-		tdo.pads[pad] = 0;
-		for (int i = 0; i < BUTTONS; i++) {
-			tdo.pads[pad] |= input_state_cb(pad, RETRO_DEVICE_JOYPAD, 0, buttons[i].id) ? buttons[i].button : 0;
-		}
 	}
 }
 
@@ -179,6 +155,7 @@ void retro_set_environment(retro_environment_t cb) {
 	cb(RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME, &noGame);
 	arqVfsSetup(cb);
 	optionsGive(cb, &options);
+	controlsEnvironment(cb);
 	static struct retro_disk_control_callback discControl = {
 		setEject, getEject, getImageIndex, setImageIndex, getImages, replaceImage, addImage,
 	};
@@ -195,7 +172,10 @@ void retro_set_input_state(retro_input_state_t cb) { input_state_cb = cb; }
 void retro_init(void) {}
 void retro_deinit(void) { jitDeinit(&tdo); }
 unsigned retro_api_version(void) { return RETRO_API_VERSION; }
-void retro_set_controller_port_device(unsigned port, unsigned device) { (void) port, (void) device; }
+void retro_set_controller_port_device(unsigned port, unsigned device) {
+	controlsDevice(port, device);
+	controlsDescribe(environ_cb);
+}
 
 void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
@@ -225,8 +205,9 @@ void retro_run(void) {
 	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
 		readOptions();
 	}
-	readInput();
+	controlsRead(&tdo, input_state_cb);
 	tdoRunField(&tdo);
+	controlsDraw(&tdo);
 	audio_batch_cb(tdo.samples, tdo.sampleCount);
 	video_cb(tdo.picture, tdoWidth(&tdo), tdoHeight(&tdo), tdoWidth(&tdo) * sizeof(uint32_t));
 }
@@ -317,7 +298,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	}
 	tdoPower(&tdo);
 	loaded = true;
-	giveDescriptors();
+	controlsDescribe(environ_cb);
 	return true;
 }
 

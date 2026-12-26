@@ -1,0 +1,223 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+
+#include "controls.h"
+#include "options.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#define DEVICE_MOUSE RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_MOUSE, 0)
+#define DEVICE_GUN RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_LIGHTGUN, 0)
+#define DEVICE_STICK RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_ANALOG, 0)
+
+struct Button {
+	unsigned id;
+	uint32_t button;
+	const char* name;
+};
+#define ID(n) RETRO_DEVICE_ID_JOYPAD_##n
+static const struct Button padButtons[] = {
+	{ ID(UP), TDO_UP, "Up" }, { ID(DOWN), TDO_DOWN, "Down" }, { ID(LEFT), TDO_LEFT, "Left" }, { ID(RIGHT), TDO_RIGHT, "Right" },
+	{ ID(Y), TDO_A, "A" }, { ID(B), TDO_B, "B" }, { ID(A), TDO_C, "C" }, { ID(L), TDO_L, "Left Shift" }, { ID(R), TDO_R, "Right Shift" },
+	{ ID(START), TDO_PLAY, "P (Play/Pause)" }, { ID(SELECT), TDO_STOP, "X (Stop)" }, { 0, 0, NULL },
+};
+static const struct Button stickButtons[] = {
+	{ ID(UP), TDO_STICK_UP, "Up" }, { ID(DOWN), TDO_STICK_DOWN, "Down" }, { ID(LEFT), TDO_STICK_LEFT, "Left" },
+	{ ID(RIGHT), TDO_STICK_RIGHT, "Right" }, { ID(R2), TDO_STICK_FIRE, "Trigger" }, { ID(Y), TDO_STICK_A, "A" },
+	{ ID(B), TDO_STICK_B, "B" }, { ID(A), TDO_STICK_C, "C" }, { ID(L), TDO_STICK_L, "Left Shift" }, { ID(R), TDO_STICK_R, "Right Shift" },
+	{ ID(START), TDO_STICK_PLAY, "P (Play/Pause)" }, { ID(SELECT), TDO_STICK_STOP, "X (Stop)" }, { 0, 0, NULL },
+};
+static const struct Button gunButtons[] = {
+	{ ID(B), TDO_GUN_TRIGGER, "Trigger" }, { ID(A), TDO_GUN_HOLSTER, "Reload" }, { ID(START), TDO_GUN_START, "Start" }, { 0, 0, NULL },
+};
+static const struct Button mouseButtons[] = {
+	{ ID(B), TDO_MOUSE_LEFT, "Left Button" }, { ID(Y), TDO_MOUSE_MIDDLE, "Middle Button" }, { ID(A), TDO_MOUSE_RIGHT, "Right Button" },
+	{ ID(START), TDO_MOUSE_SHIFT, "Shift Button" }, { 0, 0, NULL },
+};
+
+static unsigned devices[TDO_PORTS];
+static int ports = 2;
+static int deadzone;          // of 32767
+static int mouseScale = 100;  // percent
+static int mouseRest[TDO_PORTS][2];
+static enum { AIM_GUN, AIM_TOUCH, AIM_STICK } aim;
+static bool crosshair = true;
+static int aimAt[TDO_PORTS][2];
+
+void controlsEnvironment(retro_environment_t cb) {
+	static const struct retro_controller_description kinds[] = {
+		{ "Control Pad", RETRO_DEVICE_JOYPAD }, { "Mouse", DEVICE_MOUSE }, { "Light Gun", DEVICE_GUN }, { "Flight Stick", DEVICE_STICK },
+		{ "None", RETRO_DEVICE_NONE },
+	};
+	static struct retro_controller_info info[TDO_PORTS + 1];
+	for (int i = 0; i < TDO_PORTS; i++) {
+		info[i] = (struct retro_controller_info) { kinds, sizeof(kinds) / sizeof(*kinds) };
+		devices[i] = RETRO_DEVICE_JOYPAD;
+	}
+	cb(RETRO_ENVIRONMENT_SET_CONTROLLER_INFO, info);
+	controlsReset();
+}
+
+static const struct Button* buttonsOf(unsigned device) {
+	return device == DEVICE_MOUSE ? mouseButtons : device == DEVICE_GUN ? gunButtons : device == DEVICE_STICK ? stickButtons : padButtons;
+}
+
+void controlsDescribe(retro_environment_t cb) {
+	static struct retro_input_descriptor d[TDO_PORTS * 17 + 1];
+	int count = 0;
+	for (unsigned port = 0; port < TDO_PORTS; port++) {
+		if (devices[port] == RETRO_DEVICE_NONE) {
+			continue;
+		}
+		for (const struct Button* b = buttonsOf(devices[port]); b->name; b++) {
+			d[count++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_JOYPAD, 0, b->id, b->name };
+		}
+		if (devices[port] == DEVICE_STICK) {
+			d[count++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Stick X" };
+			d[count++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Stick Y" };
+			d[count++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y, "Throttle" };
+		} else if (devices[port] == DEVICE_GUN && aim == AIM_STICK) {
+			d[count++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Aim X" };
+			d[count++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Aim Y" };
+		}
+	}
+	d[count] = (struct retro_input_descriptor) { 0, 0, 0, 0, NULL };
+	cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, d);
+}
+
+static int number(retro_environment_t cb, const char* key, int otherwise) {
+	const char* const v = optionValue(cb, key);
+	return v ? atoi(v) : otherwise;
+}
+
+void controlsOptions(retro_environment_t cb) {
+	int const n = number(cb, "arq_3do_pads", 2);
+	ports = n >= 1 && n <= TDO_PORTS ? n : 2;
+	deadzone = number(cb, "arq_3do_deadzone", 15) * 32767 / 100;
+	mouseScale = number(cb, "arq_3do_mouse_sensitivity", 100);
+	const char* const v = optionValue(cb, "arq_3do_gun_input");
+	aim = v && !strcmp(v, "Touchscreen") ? AIM_TOUCH : v && !strcmp(v, "Left Stick") ? AIM_STICK : AIM_GUN;
+	const char* const c = optionValue(cb, "arq_3do_crosshair");
+	crosshair = !c || strcmp(c, "Off");
+	controlsDescribe(cb);
+}
+
+void controlsDevice(unsigned port, unsigned device) {
+	if (port < TDO_PORTS) {
+		bool const known = device == DEVICE_MOUSE || device == DEVICE_GUN || device == DEVICE_STICK || device == RETRO_DEVICE_NONE;
+		devices[port] = known ? device : RETRO_DEVICE_JOYPAD;
+	}
+}
+
+void controlsReset(void) {
+	memset(mouseRest, 0, sizeof(mouseRest));
+	for (int i = 0; i < TDO_PORTS; i++) {
+		aimAt[i][0] = aimAt[i][1] = 32768;
+	}
+}
+
+// A stick's axis, -32767 to 32767: the deadzone taken out, and the rest stretched over the range
+static int axis(retro_input_state_t state, unsigned port, unsigned index, unsigned id) {
+	int const v = state(port, RETRO_DEVICE_ANALOG, index, id);
+	int const far = abs(v) > 32767 ? 32767 : abs(v);
+	if (far <= deadzone) {
+		return 0;
+	}
+	int const out = (far - deadzone) * 32767 / (32767 - deadzone);
+	return v < 0 ? -out : out;
+}
+
+static int within(int v, int most) { return v < 0 ? 0 : v > most ? most : v; }
+
+static void readMouse(struct TdoDevice* d, unsigned port, retro_input_state_t state) {
+	int const moved[2] = { state(port, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_X), state(port, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_Y) };
+	int whole[2];
+	for (int i = 0; i < 2; i++) {
+		int const v = moved[i] * mouseScale + mouseRest[port][i];
+		whole[i] = v / 100;
+		mouseRest[port][i] = v - whole[i] * 100;
+	}
+	d->x += whole[0];
+	d->y += whole[1];
+	d->buttons |= state(port, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_LEFT) ? TDO_MOUSE_LEFT : 0;
+	d->buttons |= state(port, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_MIDDLE) ? TDO_MOUSE_MIDDLE : 0;
+	d->buttons |= state(port, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_RIGHT) ? TDO_MOUSE_RIGHT : 0;
+}
+
+static void readGun(struct TdoDevice* d, unsigned port, retro_input_state_t state) {
+	int* const at = aimAt[port];
+	d->off = false;
+	if (aim == AIM_STICK) {
+		// The whole picture in about a second and a half, held all the way
+		at[0] = within(at[0] + axis(state, port, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X) / 45, 65535);
+		at[1] = within(at[1] + axis(state, port, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y) / 34, 65535);
+	} else if (aim == AIM_TOUCH) {
+		if (state(port, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED)) {
+			at[0] = within(state(port, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_X) + 32768, 65535);
+			at[1] = within(state(port, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_Y) + 32768, 65535);
+			d->buttons |= TDO_GUN_TRIGGER;
+		}
+	} else {
+#define GUN(n) state(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_##n)
+		at[0] = within(GUN(SCREEN_X) + 32768, 65535);
+		at[1] = within(GUN(SCREEN_Y) + 32768, 65535);
+		bool const away = GUN(RELOAD) != 0;
+		d->off = away || GUN(IS_OFFSCREEN);
+		d->buttons |= away || GUN(TRIGGER) ? TDO_GUN_TRIGGER : 0;
+		d->buttons |= GUN(AUX_A) ? TDO_GUN_HOLSTER : 0;
+		d->buttons |= GUN(START) ? TDO_GUN_START : 0;
+#undef GUN
+	}
+	d->x = at[0];
+	d->y = at[1];
+}
+
+void controlsRead(struct Tdo* t, retro_input_state_t state) {
+	t->padCount = 0;
+	for (unsigned port = 0; port < (unsigned) ports; port++) {
+		unsigned const device = devices[port];
+		if (device == RETRO_DEVICE_NONE) {
+			continue;             // (the next one is plugged in in its place)
+		}
+		struct TdoDevice* const d = &t->pads[t->padCount++];
+		enum TdoDeviceKind const kind = device == DEVICE_MOUSE ? TDO_MOUSE : device == DEVICE_GUN ? TDO_GUN : device == DEVICE_STICK ? TDO_STICK : TDO_PAD;
+		if (d->kind != kind) {
+			*d = (struct TdoDevice) { .kind = kind };
+		}
+		d->buttons = 0;
+		for (const struct Button* b = buttonsOf(device); b->name; b++) {
+			d->buttons |= state(port, RETRO_DEVICE_JOYPAD, 0, b->id) ? b->button : 0;
+		}
+		if (kind == TDO_MOUSE) {
+			readMouse(d, port, state);
+		} else if (kind == TDO_GUN) {
+			readGun(d, port, state);
+		} else if (kind == TDO_STICK) {
+			d->x = (32768 + axis(state, port, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X)) >> 6;
+			d->y = (32768 - axis(state, port, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y)) >> 6;
+			d->z = (32768 - axis(state, port, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y)) >> 6;
+		}
+	}
+}
+
+void controlsDraw(struct Tdo* t) {
+	static const uint32_t colors[TDO_PORTS] = { 0xFF3030, 0x30FF30, 0x4080FF, 0xFFFF30, 0xFF30FF, 0x30FFFF, 0xFF9030, 0xFFFFFF };
+	int const width = tdoWidth(t), height = tdoHeight(t);
+	for (int i = 0; crosshair && i < t->padCount; i++) {
+		const struct TdoDevice* const d = &t->pads[i];
+		if (d->kind != TDO_GUN || d->off) {
+			continue;
+		}
+		int const x = d->x * width >> 16, y = d->y * height >> 16;
+		for (int j = -5; j <= 5; j++) {
+			if (j && x + j >= 0 && x + j < width) {
+				t->picture[y * width + x + j] = colors[i];
+			}
+			if (j && y + j >= 0 && y + j < height) {
+				t->picture[(y + j) * width + x] = colors[i];
+			}
+		}
+	}
+}

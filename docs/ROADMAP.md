@@ -25,7 +25,8 @@ and isn't planned.
    are kept, and the pixels of a shrunken cel that cover nothing cost little. Left: the few scenes of the library whose
    slowest second is still near full speed on a Cortex-A55. In the one profiled, drawing takes the largest share, then
    the sound's processor and the picture's lines.
-6. **The light gun, mouse and flight stick; then the arcade boards built on the console.**
+6. **The light gun, mouse and flight stick; then the arcade boards built on the console.** (started: src/tdo/madam.c has
+   what each answers the console, as the drivers in the consoles' ROMs and on a disc read it)
 
 ## Not known yet
 
@@ -44,5 +45,6 @@ Each of these is a guess in the code, marked there, until a test settles it.
 - What the drive answers when asked where it is (command 0x87).
 - The shape of CLIO's random numbers.
 - The first word that the player bus brings in.
+- How bright the picture must be for a gun to see the beam: it always sees it, unless it points past the picture.
 - Three lines of noise at the very top of one animated game's pictures: it clears its screens from a third one, whose
   start its own code has written a table over. A television would hide them; not compared with a console.

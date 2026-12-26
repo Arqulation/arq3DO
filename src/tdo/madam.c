@@ -177,21 +177,74 @@ void madamWrite(struct Tdo* t, uint32_t offset, uint32_t value) {
 
 enum { BUS_WORD = 7 };            // one written to memory
 
-// The player bus: what the CPU left in memory goes out to the pads, and what they answer comes in. The first
-// word in is the first one that went out; then a halfword for each pad, and ones after the last.
+// A gun counts at 20 MHz from the start of a line in the vertical blank until it sees the beam: so many lines before
+// the picture's first, then 11.8 us into each line to its left edge.
+static uint32_t gunCount(struct Tdo* t, const struct TdoDevice* d) {
+	enum { EDGE = 236 };
+	int const line = t->pal ? 12800 : 12711, across = t->pal ? 1051 : 1024, above = t->pal ? 46 : 10;  // (line in tenths)
+	int const y = d->y * tdoHeight(t) >> 16;
+	return (uint32_t) ((above + y) * line / 10 + EDGE + (d->x * across >> 16));
+}
+
+static void put32(uint8_t* out, uint32_t v) {
+	out[0] = (uint8_t) (v >> 24), out[1] = (uint8_t) (v >> 16), out[2] = (uint8_t) (v >> 8), out[3] = (uint8_t) v;
+}
+
+static uint32_t get32(const uint8_t* in) { return (uint32_t) in[0] << 24 | in[1] << 16 | in[2] << 8 | in[3]; }
+
+static int less(int* from, int most) {
+	int const n = *from > most ? most : *from < -most ? -most : *from;
+	*from -= n;
+	return n;
+}
+
+// What a device answers, most significant bit first: a pad begins with a 1, the others with a number that says
+// what they are. Returns its bytes.
+static int answer(struct Tdo* t, struct TdoDevice* d, uint8_t* out) {
+	switch (d->kind) {
+	case TDO_MOUSE: {
+		uint32_t const y = (uint32_t) less(&d->y, 511) & 0x3FF, x = (uint32_t) less(&d->x, 511) & 0x3FF;
+		put32(out, 0x49000000u | (d->buttons & 0xF0) << 16 | y << 10 | x);
+		return 4;
+	}
+	case TDO_GUN: {
+		// Pointed past the picture it sees no light, and its count means nothing
+		uint32_t const count = d->off ? 0 : gunCount(t, d);
+		out[0] = 0x4D;
+		put32(out + 1, (d->buttons & 0xF8) << 24 | (count & 0xFFFFF) << 5 | (d->off ? 0 : 15));
+		return 5;
+	}
+	case TDO_STICK: {
+		// (its first three bytes say how long it is: 8 bits, and 8 times 8 more)
+		uint32_t const x = d->x & 0x3FF, y = d->y & 0x3FF, z = d->z & 0x3FF;
+		out[0] = 0x01, out[1] = 0x70, out[2] = 0x08;
+		put32(out + 3, x << 22 | y << 12 | z << 2);
+		out[7] = (uint8_t) (d->buttons >> 8);
+		out[8] = d->buttons & 0xF0;
+		return 9;
+	}
+	default:
+		out[0] = (uint8_t) (0x80 | d->buttons >> 8);
+		out[1] = (uint8_t) d->buttons;
+		return 2;
+	}
+}
+
+// The player bus: what the CPU left in memory goes out to the devices, and what they answer comes in. The first
+// word in is the first one that went out; then each device's answer, and ones after the last.
 void madamPlayerBus(struct Tdo* t) {
 	uint32_t* const dma = madamDma(t, DMA_PLAYER_BUS);
 	uint32_t to = dma[0], from = dma[2];
 	int32_t left = (int32_t) dma[1];
+	uint8_t in[(TDO_PORTS * 9 + 3) & ~3];
+	int length = 0;
+	memset(in, 0xFF, sizeof(in));
+	for (int i = 0; i < t->padCount; i++) {
+		length += answer(t, &t->pads[i], in + length);
+	}
 	for (int word = 0; left >= 0 && word < 0x100; word++, left -= 4, to += 4, from += 4) {
-		uint32_t in = 0xFFFFFFFF;
-		if (!word) {
-			in = *tdoRam(t, from);
-		} else if ((word - 1) * 2 < t->padCount) {
-			int const pad = (word - 1) * 2;
-			in = (0x8000u | t->pads[pad]) << 16 | (pad + 1 < t->padCount ? 0x8000u | t->pads[pad + 1] : 0xFFFF);
-		}
-		tdoPut(t, to, in);
+		uint32_t const at = (uint32_t) (word - 1) * 4;
+		tdoPut(t, to, !word ? *tdoRam(t, from) : at < sizeof(in) ? get32(in + at) : 0xFFFFFFFF);
 		tdoBus(t, 2 * BUS_WORD);
 	}
 	dma[0] = to;
