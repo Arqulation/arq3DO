@@ -270,6 +270,93 @@ static int whole(int64_t v) {
 
 enum Facing { NOTHING, DRAWN, WRONG_WAY };
 
+// Where the shape's edges cross a line, from left to right, and which of them go up when one goes round it clockwise
+static int crossings(const int x[4], const int y[4], int row, int cross[4], bool up[4]) {
+	int count = 0;
+	for (int i = 0; i < 4; i++) {
+		int a = i, b = (i + 1) & 3;
+		bool const rises = y[a] > y[b];
+		if (rises) {
+			int const swap = a;
+			a = b;
+			b = swap;
+		}
+		if (row < y[a] || row >= y[b]) {
+			continue;
+		}
+		int at = x[a];
+		if (x[b] != at && row != y[a]) {
+			// Rounded down, so that two shapes agree on the edge they share
+			int64_t const over = (int64_t) (x[b] - x[a]) * (row - y[a]);
+			int const high = y[b] - y[a];
+			at += (int) (over >= 0 ? over / high : -((-over + high - 1) / high));
+		}
+		int k = count++;
+		for (; k && cross[k - 1] > at; k--) {
+			cross[k] = cross[k - 1];
+			up[k] = up[k - 1];
+		}
+		cross[k] = at;
+		up[k] = rises;
+	}
+	return count;
+}
+
+// The pixels of a turned cel are a few small shapes over and over. Those met last are kept as the pieces of lines they
+// cover, counted from their first corner.
+enum { SMALL = 4, PIECES = 8, KEPT = 256 };
+struct Outline {
+	uint32_t key;                 // the other three corners, with a bit on top so that none is 0
+	uint8_t count;                // more than PIECES: it doesn't fit
+	struct { int8_t row, left, right; bool up; } piece[PIECES];
+};
+static struct Outline outlines[KEPT];
+
+static const struct Outline* outline(const int x[4], const int y[4]) {
+	uint32_t key = 1u << 18;
+	for (int i = 1; i < 4; i++) {
+		unsigned const dx = (unsigned) (x[i] - x[0] + SMALL), dy = (unsigned) (y[i] - y[0] + SMALL);
+		if (dx >= SMALL * 2 || dy >= SMALL * 2) {
+			return NULL;
+		}
+		key |= (dx | dy << 3) << (i - 1) * 6;
+	}
+	struct Outline* const o = &outlines[key * 0x9E3779B1u >> 24];
+	if (o->key != key) {
+		int const cx[4] = { 0, x[1] - x[0], x[2] - x[0], x[3] - x[0] }, cy[4] = { 0, y[1] - y[0], y[2] - y[0], y[3] - y[0] };
+		o->key = key;
+		o->count = 0;
+		for (int row = -SMALL; row < SMALL; row++) {
+			int cross[4];
+			bool up[4];
+			int const count = crossings(cx, cy, row, cross, up);
+			for (int i = 0; i + 1 < count; i += 2) {
+				if (cross[i] == cross[i + 1]) {
+					continue;
+				}
+				if (o->count < PIECES) {
+					o->piece[o->count].row = (int8_t) row;
+					o->piece[o->count].left = (int8_t) cross[i];
+					o->piece[o->count].right = (int8_t) cross[i + 1];
+					o->piece[o->count].up = up[i];
+				}
+				o->count++;
+			}
+		}
+	}
+	return o->count <= PIECES ? o : NULL;
+}
+
+// One piece of a line, if its side may be seen
+static inline enum Facing piece(struct Tdo* t, const struct Mixer* m, struct Pixel p, int left, int right, int row, bool up,
+		enum Facing before) {
+	if (!(t->cels.flags & (up ? CCB_CLOCKWISE : CCB_COUNTERCLOCKWISE))) {
+		return before == NOTHING ? WRONG_WAY : before;
+	}
+	span(t, m, p, left, right, row);
+	return before == NOTHING ? DRAWN : before;
+}
+
 // Draws the four-sided shape. Which way it faces is found on each line, from the edge on the left: going round
 // clockwise that one goes up. So a twisted shape can have one half drawn and the other left out.
 static inline enum Facing shape(struct Tdo* t, const struct Mixer* m, struct Pixel p, const int x[4], const int y[4]) {
@@ -288,51 +375,30 @@ static inline enum Facing shape(struct Tdo* t, const struct Mixer* m, struct Pix
 		}
 		return DRAWN;
 	}
+	enum Facing result = NOTHING;
+	struct Outline const* const o = outline(x, y);
+	if (o) {
+		for (int i = 0; i < o->count; i++) {
+			int const row = y[0] + o->piece[i].row;
+			if (row >= 0 && row <= m->bottom) {
+				result = piece(t, m, p, x[0] + o->piece[i].left, x[0] + o->piece[i].right, row, o->piece[i].up, result);
+			}
+		}
+		return result;
+	}
 	int top = y[0], bottom = y[0];
 	for (int i = 1; i < 4; i++) {
 		top = y[i] < top ? y[i] : top;
 		bottom = y[i] > bottom ? y[i] : bottom;
 	}
-	enum Facing result = NOTHING;
 	for (int row = top < 0 ? 0 : top; row < bottom && row <= m->bottom; row++) {
-		int cross[4], count = 0;
+		int cross[4];
 		bool up[4];
-		for (int i = 0; i < 4; i++) {
-			int a = i, b = (i + 1) & 3;
-			bool const rises = y[a] > y[b];
-			if (rises) {
-				int const swap = a;
-				a = b;
-				b = swap;
-			}
-			if (row < y[a] || row >= y[b]) {
-				continue;
-			}
-			int at = x[a];
-			if (x[b] != at && row != y[a]) {
-				// Rounded down, so that two shapes agree on the edge they share
-				int64_t const over = (int64_t) (x[b] - x[a]) * (row - y[a]);
-				int const high = y[b] - y[a];
-				at += (int) (over >= 0 ? over / high : -((-over + high - 1) / high));
-			}
-			int k = count++;
-			for (; k && cross[k - 1] > at; k--) {
-				cross[k] = cross[k - 1];
-				up[k] = up[k - 1];
-			}
-			cross[k] = at;
-			up[k] = rises;
-		}
+		int const count = crossings(x, y, row, cross, up);
 		for (int i = 0; i + 1 < count; i += 2) {
-			if (cross[i] == cross[i + 1]) {
-				continue;
+			if (cross[i] != cross[i + 1]) {
+				result = piece(t, m, p, cross[i], cross[i + 1], row, up[i], result);
 			}
-			if (!(flags & (up[i] ? CCB_CLOCKWISE : CCB_COUNTERCLOCKWISE))) {
-				result = result == NOTHING ? WRONG_WAY : result;
-				continue;
-			}
-			result = result == NOTHING ? DRAWN : result;
-			span(t, m, p, cross[i], cross[i + 1], row);
 		}
 	}
 	return result;
