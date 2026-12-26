@@ -10,6 +10,9 @@
 #include "tdo.h"
 
 #include <string.h>
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 
 enum {
 	// The line the list starts at, and the first one shown: the ROMs' lists begin with sixteen dark lines
@@ -83,6 +86,37 @@ static void listEntry(struct Tdo* t) {
 	}
 }
 
+#ifdef __ARM_NEON
+// Eight dots at a time: each of the three colours is a table of 32 bytes
+static void colors(const uint32_t* clut, const uint32_t* from, bool upper, uint32_t* out, int width) {
+	uint8x16x4_t const first = vld4q_u8((const uint8_t*) clut), second = vld4q_u8((const uint8_t*) (clut + 16));
+#ifdef __aarch64__
+	uint8x16x2_t const blue = { { first.val[0], second.val[0] } };
+	uint8x16x2_t const green = { { first.val[1], second.val[1] } };
+	uint8x16x2_t const red = { { first.val[2], second.val[2] } };
+#define LOOK_UP(table, index) vqtbl2_u8(table, index)
+#else
+#define TABLE(i) { { vget_low_u8(first.val[i]), vget_high_u8(first.val[i]), vget_low_u8(second.val[i]), vget_high_u8(second.val[i]) } }
+	uint8x8x4_t const blue = TABLE(0), green = TABLE(1), red = TABLE(2);
+#undef TABLE
+#define LOOK_UP(table, index) vtbl4_u8(table, index)
+#endif
+	uint8x8_t const five = vdup_n_u8(31);
+	for (int x = 0; x < width; x += 8) {
+		uint16x8x2_t const words = vld2q_u16((const uint16_t*) (from + x));
+		uint16x8_t const dots = words.val[upper];
+		uint8x8x4_t const to = { {
+			LOOK_UP(blue, vand_u8(vmovn_u16(dots), five)),
+			LOOK_UP(green, vand_u8(vshrn_n_u16(dots, 5), five)),
+			LOOK_UP(red, vand_u8(vshr_n_u8(vshrn_n_u16(dots, 8), 2), five)),
+			vdup_n_u8(0),
+		} };
+		vst4_u8((uint8_t*) (out + x), to);
+	}
+#undef LOOK_UP
+}
+#endif
+
 static void drawLine(struct Tdo* t, uint32_t* out) {
 	struct TdoVideo* const v = &t->video;
 	int const width = tdoWidth(t);
@@ -95,6 +129,12 @@ static void drawLine(struct Tdo* t, uint32_t* out) {
 	int const shift = v->row & 1 ? 0 : 16;
 	uint32_t const* const from = tdoRam(t, row);
 	bool const whole = tdoRam(t, row + (width - 1) * 4) == from + width - 1;    // (or it goes past the end of the memory)
+#ifdef __ARM_NEON
+	if (whole) {
+		colors(v->clut, from, shift, out, width);
+		return;
+	}
+#endif
 	for (int x = 0; x < width; x++) {
 		uint32_t const dot = (whole ? from[x] : *tdoRam(t, row + x * 4)) >> shift;
 		out[x] = (v->clut[dot >> 10 & 31] & 0xFF0000) | (v->clut[dot >> 5 & 31] & 0x00FF00) | (v->clut[dot & 31] & 0x0000FF);
