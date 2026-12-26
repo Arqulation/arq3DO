@@ -432,6 +432,9 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 	int const lines = ((c->pre0 >> 6 & 0x3FF) + 1) << framed;
 	int const width = (c->pre1 & 0x7FF) + 1;
 	uint32_t const words = (depth >= 8 ? c->pre1 >> 16 & 0x3FF : c->pre1 >> 24) + 2;
+	// A cel drawn as it is, each pixel on one of the screen's
+	bool const plain = c->hdx == 0x100000 && !c->hdy && !c->hddx && !c->hddy && !c->vdx && c->vdy == 0x10000 &&
+		c->flags & CCB_CLOCKWISE;
 	struct Row r = { .x = c->x, .y = c->y, .hdx = c->hdx, .hdy = c->hdy, .first = true };
 	for (int line = 0; line < lines; line++) {
 		// (A packed row can have more pixels than any screen has: 1024 words of packets)
@@ -481,10 +484,20 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 		} else {
 			int const skipped = r.skip < width ? r.skip : width;
 			c->cost += COST_SOURCE * (r.empty ? width : skipped);
-			for (int i = r.empty ? width : skipped; i < width; i++) {
-				c->cost += COST_SOURCE;
-				if (!step(c, &r)) {
-					continue;
+			int from = r.empty ? width : skipped, to = width;
+			int const left = whole(r.x) - skipped, y = whole(r.y);    // where the source's first pixel would be
+			if (plain && !r.empty) {
+				c->cost += COST_SOURCE * (width - skipped);
+				from = left + from < 0 ? -left : from;
+				to = left + to > m.right + 1 ? m.right + 1 - left : to;
+				to = y < 0 || y > m.bottom ? from : to;
+			}
+			for (int i = from; i < to; i++) {
+				if (!plain) {
+					c->cost += COST_SOURCE;
+					if (!step(c, &r)) {
+						continue;
+					}
 				}
 				uint32_t v;
 				if (framed) {
@@ -493,7 +506,11 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 					v = bits(t, &(struct Source) { (source << 3) + (uint32_t) (i * depth) }, depth);
 				}
 				struct Pixel const p = known(t, &m, &memory, v, depth);
-				if (!p.clear && !draw(t, &m, &r, p)) {
+				if (plain) {
+					if (!p.clear) {
+						span(t, &m, p, left + i, left + i + 1, y);
+					}
+				} else if (!p.clear && !draw(t, &m, &r, p)) {
 					goto done;
 				}
 			}
