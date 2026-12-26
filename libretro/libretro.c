@@ -6,6 +6,7 @@
 #include "files.h"
 #include "options.h"
 #include "tdo/tdo.h"
+#include "tdo/jit.h"
 
 #include <dirent.h>
 #include <stdio.h>
@@ -31,6 +32,11 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "system", { { "auto", "Auto" }, { "fz10", "Panasonic FZ-10" }, { "fz1", "Panasonic FZ-1" }, { "goldstar", "Goldstar GDO-101M" },
 			{ "try", "Sanyo TRY (Japan)" }, { "fz1j", "Panasonic FZ-1 (Japan)" }, { "fz10j", "Panasonic FZ-10 (Japan)" },
 			{ "fz10e", "Panasonic FZ-10 (Europe)" }, { "fz1e", "Panasonic FZ-1 (Europe)" }, { NULL, NULL } }, "auto" },
+#ifdef TDO_JIT
+	{ "arq_3do_cpu_core", "CPU Emulation", NULL,
+		"Recompiler: fastest. Interpreter: runs the game one instruction at a time, with the same timing and results and no generated code; slower, for systems that don't allow generated code.",
+		NULL, "system", { { "recompiler", "Recompiler" }, { "interpreter", "Interpreter" }, { NULL, NULL } }, "recompiler" },
+#endif
 	{ "arq_3do_pads", "Control Pads", NULL,
 		"How many pads are plugged in, each into the one before it. Some games are for more than two.",
 		NULL, "input", { { "1", NULL }, { "2", NULL }, { "3", NULL }, { "4", NULL }, { "5", NULL }, { "6", NULL }, { "7", NULL }, { "8", NULL },
@@ -65,6 +71,13 @@ static void readOptions(void) {
 	const char* const pads = optionValue(environ_cb, "arq_3do_pads");
 	int const n = pads ? atoi(pads) : 2;
 	padsIn = n >= 1 && n <= PADS ? n : 2;
+	const char* const cpu = optionValue(environ_cb, "arq_3do_cpu_core");
+	bool const recompiler = !cpu || strcmp(cpu, "interpreter");
+	if (recompiler && !tdo.jit) {
+		jitInit(&tdo);
+	} else if (!recompiler) {
+		jitDeinit(&tdo);
+	}
 }
 
 static void giveDescriptors(void) {
@@ -180,7 +193,7 @@ void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb) { audio_batch_c
 void retro_set_input_poll(retro_input_poll_t cb) { input_poll_cb = cb; }
 void retro_set_input_state(retro_input_state_t cb) { input_state_cb = cb; }
 void retro_init(void) {}
-void retro_deinit(void) {}
+void retro_deinit(void) { jitDeinit(&tdo); }
 unsigned retro_api_version(void) { return RETRO_API_VERSION; }
 void retro_set_controller_port_device(unsigned port, unsigned device) { (void) port, (void) device; }
 

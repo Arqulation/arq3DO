@@ -33,6 +33,7 @@ add_library(arq_3do STATIC src/tdo/tdo.c src/tdo/cpu.c src/tdo/clio.c src/tdo/ma
 # The recompiler, where it has a backend
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
 	target_sources(arq_3do PRIVATE src/tdo/jit.c src/tdo/a64/backend.c)
+	target_compile_definitions(arq_3do PUBLIC TDO_JIT)
 else()
 	target_sources(arq_3do PRIVATE src/tdo/nojit.c)
 endif()
