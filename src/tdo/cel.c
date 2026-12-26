@@ -11,6 +11,7 @@
 //     not with it, but how the edge gets from one line to the next is a guess
 //   - a colour that sets its own multiplier and divider: its upper three bits and its lower two,
 //     which could be the other way round
+//   - whether the step along a row stays changed for the next cel, as the place where a cel ended does
 //   - the "Maria" flag, which does nothing here (super-clipping only saves the engine time)
 
 #include "tdo.h"
@@ -472,7 +473,7 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 						p = known(t, &m, &memory, bits(t, &(struct Source) { at }, depth), depth);
 					}
 					if (!p.clear && !draw(t, &m, &r, p)) {
-						return;
+						goto done;
 					}
 				}
 			}
@@ -493,7 +494,7 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 				}
 				struct Pixel const p = known(t, &m, &memory, v, depth);
 				if (!p.clear && !draw(t, &m, &r, p)) {
-					return;
+					goto done;
 				}
 			}
 			source += !framed || line & 1 ? words * 4 : 0;
@@ -503,6 +504,13 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 		r.hdx = r.hdxNext;
 		r.hdy = r.hdyNext;
 	}
+done:
+	// The registers have moved with the rows. A cel that doesn't load its own place goes on from here: that is how a
+	// line of text is drawn, one letter's rows after the other's.
+	c->x = (int32_t) r.x;
+	c->y = (int32_t) r.y;
+	c->hdx = (int32_t) r.hdx;
+	c->hdy = (int32_t) r.hdy;
 }
 
 // An address in the block: as it is, or from the word after it
