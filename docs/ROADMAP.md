@@ -19,8 +19,12 @@ and isn't planned.
 4. **Timing.** What each access costs, the bus shared between the ARM, cels, display and DMA; aborts for memory
    a program may not touch; interpolation in AMY. Then the whole library: all 34 discs
    tried start, and nearly all reach a menu or play within a minute or so of scripted presses.
-5. **Speed on the RK3566.** (started: waiting loops are skipped, decoded instructions are kept, and the pixels of a
-   shrunken cel that cover nothing cost little) Measure the interpreter first. A recompiler only if the numbers call for it.
+5. **Speed on the RK3566.** (mostly done) A recompiler laid out like arqGBA's, for 64-bit ARM, 32-bit ARM and x86-64:
+   it compiles code in RAM, and leaves the ROM's code and the hardware's registers to the exact CPU, which stays the
+   reference. Both give the same pictures, sound and memory. Before it: waiting loops are skipped, decoded instructions
+   are kept, and the pixels of a shrunken cel that cover nothing cost little. Left: the few scenes of the library whose
+   slowest second is still near full speed on a Cortex-A55. In the one profiled, drawing takes the largest share, then
+   the sound's processor and the picture's lines.
 6. **The light gun, mouse and flight stick; then the arcade boards built on the console.**
 
 ## Not known yet

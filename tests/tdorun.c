@@ -6,7 +6,7 @@
 // The machine without a frontend: runs so many fields and prints the picture's hash each time it changes.
 //   -e EVERY    a picture (NAME-FIELD.ppm) every so many fields; without it, one of the last field
 //   -l          the machine's log on stderr
-//   -S          the speed over each 300 fields, and the slowest 60 (host time; in percent of the console's)
+//   -S          the speed over each 300 fields, and the slowest 60 (host time; in percent of the console's; without the time the hashes take)
 //   -p EVERY    where the CPU is, every so many fields
 //   -a SOUND    the sound: 44,100 Hz, 16-bit stereo, with no header
 //   -N FILE     the battery's memory: read before the run if it is there, and written after it
@@ -137,6 +137,7 @@ int main(int argc, char** argv) {
 	clock_t const start = clock();
 	clock_t second60 = start, part = start, slowest = 0;
 	int slowestAt = 0;
+	clock_t apart = 0;            // spent on the hashes, which isn't the console's
 	for (int pass = 0; pass < (replay ? 2 : 1); pass++) {
 		for (int i = pass ? fields / 2 : 0; i < fields; i++) {
 			if (i == fields / 2 && !pass) {
@@ -152,12 +153,14 @@ int main(int argc, char** argv) {
 			}
 			t.pads[0] = pressed(i);
 			tdoRunField(&t);
+			clock_t const ran = clock();
 			uint32_t const hash = (uint32_t) crc32(0, (const uint8_t*) t.picture, tdoWidth(&t) * tdoHeight(&t) * 4);
 			all = (uint32_t) crc32(all, (const uint8_t*) &hash, 4);
 			all = (uint32_t) crc32(all, (const uint8_t*) t.samples, t.sampleCount * 4);
 			if (pcm && !pass) {
 				fwrite(t.samples, 4, t.sampleCount, pcm);
 			}
+			apart += clock() - ran;
 			if (hash != last && !pass) {
 				printf("field %5d  %08x  pc %08x\n", i, hash, t.cpu.r[15] - 4);
 			}
@@ -167,7 +170,7 @@ int main(int argc, char** argv) {
 				printf("state %5d  %08x\n", i, (uint32_t) crc32(0, whole, tdoStateSize()));
 			}
 			if (speed && !pass && i % 60 == 59) {
-				clock_t const now = clock();
+				clock_t const now = clock() - apart;
 				if (now - second60 > slowest) {
 					slowest = now - second60;
 					slowestAt = i - 59;
