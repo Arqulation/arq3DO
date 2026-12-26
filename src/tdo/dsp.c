@@ -19,7 +19,7 @@
 
 #include <string.h>
 
-enum { CODE_MASK = 0x1FF, SAMPLE_TICKS = TDO_CLOCK / TDO_SAMPLE_RATE + 1, SLOWEST = SAMPLE_TICKS };
+enum { CODE_MASK = 0x1FF, SAMPLE_TICKS = TDO_CLOCK / TDO_SAMPLE_RATE, SLOWEST = SAMPLE_TICKS };
 
 // Data addresses
 enum {
@@ -46,14 +46,17 @@ enum { SEMA_ARM_WROTE = 8, SEMA_DSP_WROTE = 4, SEMA_DSP_READ = 2, SEMA_ARM_READ 
 
 void dspReset(struct Tdo* t) {
 	t->dsp.noise = 1;
-	t->dsp.sampleAt = TDO_CLOCK / TDO_SAMPLE_RATE;
+	t->dsp.sampleAt = SAMPLE_TICKS;
 }
 
 // --- The channels
 
+enum { BUS_WORD = 6 };            // a word moved, with its share of finding the place
+
 // A buffer is done once its count falls below 0. The next one's address and count stay where they are, so a channel
 // left alone plays the same one again and again.
 static void dmaMoved(struct Tdo* t, int channel, uint32_t* dma) {
+	tdoBus(t, BUS_WORD);
 	dma[0] += 4;
 	dma[1] -= 4;
 	if ((int32_t) dma[1] < 0) {
@@ -414,9 +417,7 @@ static void control(struct Tdo* t, uint32_t op) {
 
 void dspSample(struct Tdo* t) {
 	struct TdoDsp* const d = &t->dsp;
-	uint32_t const clock = d->sampleRest + TDO_CLOCK % TDO_SAMPLE_RATE;
-	d->sampleRest = clock % TDO_SAMPLE_RATE;
-	d->sampleAt += TDO_CLOCK / TDO_SAMPLE_RATE + clock / TDO_SAMPLE_RATE;
+	d->sampleAt += SAMPLE_TICKS;
 	if (d->running) {
 		if (d->locked || d->asleep) {
 			// The program asked to be started again with the sample, or is done. (The ROMs switch the DSP on with nothing

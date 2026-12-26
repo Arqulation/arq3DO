@@ -19,7 +19,7 @@
 struct Disc;
 
 enum {
-	TDO_CLOCK = 25000000,
+	TDO_CLOCK = 44100 * 568,      // 25.0488 MHz: a sample is 568 ticks, and a line of NTSC 1592
 	TDO_DRAM_SIZE = 0x200000,
 	TDO_VRAM_SIZE = 0x100000,
 	TDO_RAM_SIZE = TDO_DRAM_SIZE + TDO_VRAM_SIZE,
@@ -127,7 +127,6 @@ struct TdoDsp {
 	uint16_t semaphore, semaphoreStatus;
 	uint32_t noise;
 	int64_t sampleAt;             // when the next sample is due, and the part of a tick past it
-	uint32_t sampleRest;
 };
 
 // What the display list set for the lines being drawn
@@ -135,7 +134,6 @@ struct TdoVideo {
 	uint16_t line;
 	uint8_t field;                // 0: the even one
 	int64_t lineAt;               // when the next line starts, and the ninths of a tick past it
-	uint8_t lineNinths;
 	bool running;
 	uint16_t left;                // lines until the list's next entry
 	uint32_t next, control;
@@ -210,6 +208,8 @@ double tdoFieldRate(const struct Tdo* t);
 size_t tdoStateSize(void);
 void tdoSaveState(const struct Tdo* t, void* data);
 bool tdoLoadState(struct Tdo* t, const void* data, size_t size);
+// Something else has the memory for so many ticks, and the CPU waits
+static inline void tdoBus(struct Tdo* t, int ticks) { t->cpu.time += ticks; }
 void tdoLog(struct Tdo* t, const char* format, ...) __attribute__((format(printf, 2, 3)));
 
 // The CPU's bus. Bytes are in big-endian order: byte 0 of a word is its top one.

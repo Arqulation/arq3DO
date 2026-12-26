@@ -5,8 +5,8 @@
 // The ARM60 at 12.5 MHz, in big-endian order. The CPU is Arqulators' (cpu/arm) as an ARMv3; here are its
 // bus and what each access costs.
 //
-// The costs are in ticks of 25 MHz. Not here yet: what the display, the cels and DMA
-// take of the bus.
+// The costs are in ticks of 25 MHz. What the display, the sound and the drive take of the bus comes
+// on top (tdoBus), and while cels are drawn the CPU stands still.
 
 #include "tdo.h"
 

@@ -36,6 +36,10 @@ void videoReset(struct Tdo* t) {
 
 static int lastLine(const struct Tdo* t) { return (t->pal ? 311 : 261) + t->video.field; }
 
+// What the memory is taken for on each line: its refresh, moving a line of VRAM into its serial register, and
+// an entry of the display list
+enum { BUS_REFRESH = 20, BUS_LINE = 18, BUS_ENTRY = 20, BUS_WORD = 2 };
+
 // Takes the list's next entry. One for no lines only sets things and leads on to the next.
 static void listEntry(struct Tdo* t) {
 	struct TdoVideo* const v = &t->video;
@@ -57,6 +61,7 @@ static void listEntry(struct Tdo* t) {
 	v->next = control & VDL_RELATIVE ? at + 16 + next : next;
 	int words = control >> 9 & 0x3F;
 	words = words > 34 ? 34 : words;
+	tdoBus(t, BUS_ENTRY + words * BUS_WORD);
 	for (int i = 0; i < words && (t->madam.mctl & MCTL_CLUT); i++) {
 		uint32_t const word = *tdoRam(t, at + 16 + i * 4);
 		if (word >> 31) {
@@ -100,13 +105,9 @@ void videoLine(struct Tdo* t) {
 		v->line = 0;
 		v->field ^= 1;
 	}
-	// A line is 1560 halves of the 12.27 MHz dot clock, 1588 8/9 of our ticks; PAL's is 64 us
-	v->lineAt += t->pal ? 1600 : 1588;
-	v->lineNinths += t->pal ? 0 : 8;
-	if (v->lineNinths >= 9) {
-		v->lineNinths -= 9;
-		v->lineAt++;
-	}
+	// A line is 1560 halves of the 12.27 MHz dot clock; PAL's is 64 us
+	v->lineAt += t->pal ? 1603 : 1592;
+	tdoBus(t, BUS_REFRESH);
 	for (int i = 0; i < 2; i++) {
 		if (v->line == (t->clio.vint[i] & 0x7FF)) {
 			clioIrq(t, i ? IRQ_VINT1 : IRQ_VINT0);
@@ -135,6 +136,7 @@ void videoLine(struct Tdo* t) {
 		drawLine(t, &t->picture[shown * tdoWidth(t)]);
 	}
 	if (v->running) {
+		tdoBus(t, v->control & VDL_VIDEO ? BUS_LINE : 0);
 		v->left--;
 		v->row++;
 	}

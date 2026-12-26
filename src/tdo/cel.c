@@ -42,7 +42,9 @@ enum {
 #define CCB_BACKGROUND (1u << 5)      // a source pixel of 0 is drawn, too
 #define CCB_NO_BLACK (1u << 4)        // a result of 0 is written as it is
 enum { CONTROL_SWAP = 1 << 27, CONTROL_POSITION_THERE = 1 << 24 };
-enum { COST_BLOCK = 80, COST_SOURCE = 1, COST_WRITE = 2, COST_READ = 2, SLICE = 1600 };
+// Ticks for a control block, a row of the source, a pixel of it, and one drawn; more where it mixes with what is
+// there. A run of plain pixels can't go faster than one a tick.
+enum { COST_BLOCK = 44, COST_ROW = 8, COST_SOURCE = 1, COST_WRITE = 1, COST_READ = 2, SLICE = 1600 };
 
 // A pixel from the decoder: RGB555, with the bit that picks its half of the pixel processor's control on top
 struct Pixel {
@@ -380,6 +382,7 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 		r.hdxNext = r.hdx + c->hddx;
 		r.hdyNext = r.hdy + c->hddy;
 		r.column = 0;
+		c->cost += COST_ROW;
 		r.skip = c->pre0 >> 24 & 15;
 		if (packed) {
 			struct Source s = { source << 3 };

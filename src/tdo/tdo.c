@@ -216,7 +216,7 @@ int tdoWidth(const struct Tdo* t) { return t->pal ? 384 : 320; }
 int tdoHeight(const struct Tdo* t) { return t->pal ? 288 : 240; }
 
 double tdoFieldRate(const struct Tdo* t) {
-	return t->pal ? 50.0 : TDO_CLOCK * 9.0 / 14300.0 / 262.5;
+	return t->pal ? TDO_CLOCK / 1603.0 / 312.5 : TDO_CLOCK / 1592.0 / 262.5;
 }
 
 // --- Save states
@@ -252,13 +252,11 @@ bool tdoLoadState(struct Tdo* t, const void* data, size_t size) {
 	d->speed = d->speed == 2 ? 2 : 1;
 	t->clio.slack &= 0x7FF;
 	t->clio.select &= 0xFF;
-	t->video.lineNinths %= 9;
 	t->video.field &= 1;
 	t->video.line %= 625;
 	struct TdoDsp* const s = &t->dsp;
 	s->pc &= 0x1FF;
 	s->depth &= 3;
-	s->sampleRest %= TDO_SAMPLE_RATE;
 	for (int i = 0; i < TDO_DSP_INPUTS; i++) {
 		s->fifo[i].first &= 7;
 		s->fifo[i].count = s->fifo[i].count > 8 ? 8 : s->fifo[i].count;

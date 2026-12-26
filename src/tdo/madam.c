@@ -175,6 +175,8 @@ void madamWrite(struct Tdo* t, uint32_t offset, uint32_t value) {
 
 // --- DMA
 
+enum { BUS_WORD = 7 };            // one written to memory
+
 // The player bus: what the CPU left in memory goes out to the pads, and what they answer comes in. The first
 // word in is the first one that went out; then a halfword for each pad, and ones after the last.
 void madamPlayerBus(struct Tdo* t) {
@@ -190,6 +192,7 @@ void madamPlayerBus(struct Tdo* t) {
 			in = (0x8000u | t->pads[pad]) << 16 | (pad + 1 < t->padCount ? 0x8000u | t->pads[pad + 1] : 0xFFFF);
 		}
 		*tdoRam(t, to) = in;
+		tdoBus(t, 2 * BUS_WORD);
 	}
 	dma[0] = to;
 	dma[1] = (uint32_t) left;
@@ -223,6 +226,7 @@ void madamExpansion(struct Tdo* t) {
 			word = word << 8 | driveData(t);
 		}
 		*tdoRam(t, dma[0]) = word;
+		tdoBus(t, BUS_WORD);
 		dma[0] += 4;
 		dma[1] -= 4;
 	}

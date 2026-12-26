@@ -25,8 +25,7 @@ and isn't planned.
 
 Each of these is a guess in the code, marked there, until a test settles it.
 
-- What the display, the cels and DMA take of the bus from the ARM. What an access costs with the bus free
-  is settled.
+- How long cels take to draw: cel.c's costs are close to what the bus allows, not measured.
 - One ROM takes the console for a PAL one, by timing six fields. While it waits, another task starts the graphics
   (a loop of eight fields) and a program's signature is checked, and neither can be interrupted, so it wakes about
   140 ms late. It is the order in which the tasks start that must differ; the ROM's screens look right all the same.
