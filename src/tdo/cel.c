@@ -546,9 +546,17 @@ struct Strip {
 	int top, bottom;              // the lines (or columns) it covers, but not bottom itself
 	int column;                   // the next pixel
 	bool sideways;
+	// Slanted: one column of the screen, whose pixels are higher on one side than on the other. The right side's
+	// place and step are at and step, the left's are these
+	bool slanted;
+	int64_t leftAt, leftStep;
 };
 
-static inline int stripEdge(const struct Strip* s, int column) { return whole(s->at + (s->step * column >> 4)); }
+static inline int stripEdge(const struct Strip* s, int column) {
+	int const edge = whole(s->at + (s->step * column >> 4));
+	// An edge that falls to the left reaches the column only on the line below the one it starts on: see crossings
+	return s->slanted ? edge + (edge < whole(s->leftAt + (s->leftStep * column >> 4))) : edge;
+}
 
 // Whether the next pixel is off the screen or covers nothing
 static inline bool stripMisses(const struct Mixer* m, const struct Strip* s) {
@@ -596,20 +604,31 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 	// One that lies on its side, and whose face may be seen: its left edge goes up if one of its two directions is negative
 	bool const sideways = !c->hdx && c->hdy && c->vdx && !c->vdy && !c->hddx && !c->hddy &&
 		c->flags & ((c->vdx > 0) == (c->hdy < 0) ? CCB_CLOCKWISE : CCB_COUNTERCLOCKWISE);
-	bool const strips = upright || sideways;
 	struct Row r = { .x = c->x, .y = c->y, .hdx = c->hdx, .hdy = c->hdy, .first = true };
 	for (int line = 0; line < lines; line++) {
 		// (A packed row can have more pixels than any screen has: 1024 words of packets)
 		startRow(c, &r, packed ? 1 << 18 : width);
 		c->cost += COST_ROW;
 		struct Strip strip = { .at = r.x, .step = r.hdx, .top = r.cornerY[1], .bottom = r.cornerY[2] };
-		if (sideways) {
-			bool const right = c->vdx > 0;
+		int const beside = r.cornerX[2] - r.cornerX[1];
+		// (While the first pixel's face may still end the cel, the general way looks at it)
+		bool const slanted = !upright && !sideways && !r.hdx && !r.hdxNext && r.hdy && r.hdyNext && (r.hdy < 0) == (r.hdyNext < 0) &&
+			(beside == 1 || beside == -1) && c->flags & ((beside > 0) == (r.hdy < 0) ? CCB_CLOCKWISE : CCB_COUNTERCLOCKWISE) &&
+			!(r.first && c->flags & CCB_WRONG_WAY_ENDS);
+		bool const strips = upright || sideways || slanted;
+		if (sideways || slanted) {
+			bool const right = beside > 0;
 			strip = (struct Strip) { .at = r.y, .step = r.hdy, .top = r.cornerX[right ? 1 : 2], .bottom = r.cornerX[right ? 2 : 1],
 				.sideways = true };
+			if (slanted) {
+				int64_t const other = r.y + c->vdy;
+				strip.slanted = true;
+				strip.at = right ? other : r.y, strip.step = right ? r.hdyNext : r.hdy;
+				strip.leftAt = right ? r.y : other, strip.leftStep = right ? r.hdy : r.hdyNext;
+			}
 		}
 		if (strips) {
-			int const last = sideways ? m.right : m.bottom;
+			int const last = strip.sideways ? m.right : m.bottom;
 			strip.top = strip.top < 0 ? 0 : strip.top;
 			strip.bottom = strip.bottom > last ? last + 1 : strip.bottom;
 			r.empty |= strip.top >= strip.bottom;
@@ -646,7 +665,7 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 					r.skip -= skipped;
 					s.at += kind == 1 ? (uint32_t) (skipped * depth) : 0;
 					count -= skipped;
-					if (kind == 3 && ((strip.bottom - strip.top == 1 && (upright || c->hdy > 0)) || !m.reads[p.color >> 15])) {
+					if (kind == 3 && ((strip.bottom - strip.top == 1 && (upright || r.hdy > 0)) || !m.reads[p.color >> 15])) {
 						fillStrip(t, &m, &strip, p, count);
 						continue;
 					}

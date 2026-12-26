@@ -22,9 +22,8 @@ and isn't planned.
 5. **Speed on the RK3566.** (mostly done) A recompiler laid out like arqGBA's, for 64-bit ARM, 32-bit ARM and x86-64:
    it compiles code in RAM, and leaves the ROM's code and the hardware's registers to the exact CPU, which stays the
    reference. Both give the same pictures, sound and memory. Before it: waiting loops are skipped, decoded instructions
-   are kept, and the pixels of a shrunken cel that cover nothing cost little. Left: the few scenes of the library whose
-   slowest second is still near full speed on a Cortex-A55. In the one profiled, drawing takes the largest share, then
-   the sound's processor and the picture's lines.
+   are kept, and the pixels of a shrunken cel that cover nothing cost little. Cels that lie on their side and
+   walls with a slanted top are drawn a column at a time. Left: 32-bit ARM, about a quarter slower than 64-bit.
 6. **The light gun, mouse and flight stick; then the arcade boards built on the console.** (started: src/tdo/madam.c has
    what each answers the console, as the drivers in the consoles' ROMs and on a disc read it;
    those drivers read all three right, and a light-gun game's menu is played with the gun) To do: a game with the mouse or the
