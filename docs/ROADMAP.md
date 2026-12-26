@@ -14,7 +14,7 @@ and isn't planned.
    played with scripted presses, a fighting game, a polygon shooter and a first-person shooter.
 3. **Sound, controllers, saves.** (started: src/tdo/dsp.c has the DSP and its DMA channels; the console's own player
    plays audio CDs; a disc can be changed while it runs, which resets the console as the ROMs ask for; the battery's
-   memory is the frontend's save file; one to eight control pads) To do: a game's own save written and read back, a game
+   memory is the frontend's save file, and a game was carried on from its save; one to eight control pads) To do: a game
    on more than one disc carried on with its second, the drive's commands for playing a disc by itself.
 4. **Timing.** What each access costs, the bus shared between the ARM, cels, display and DMA; aborts for memory
    a program may not touch; interpolation in AMY. Then the whole library: all 34 discs
