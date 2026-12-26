@@ -17,8 +17,10 @@ and isn't planned.
    memory is the frontend's save file; one to eight control pads) To do: a game's own save written and read back, a game
    on more than one disc carried on with its second, the drive's commands for playing a disc by itself.
 4. **Timing.** What each access costs, the bus shared between the ARM, cels, display and DMA; aborts for memory
-   a program may not touch; interpolation in AMY. Then the whole library.
-5. **Speed on the RK3566.** Measure the interpreter first. A recompiler only if the numbers call for it.
+   a program may not touch; interpolation in AMY. Then the whole library: all 34 discs
+   tried start, and nearly all reach a menu or play within a minute or so of scripted presses.
+5. **Speed on the RK3566.** (started: waiting loops are skipped, decoded instructions are kept, and the pixels of a
+   shrunken cel that cover nothing cost little) Measure the interpreter first. A recompiler only if the numbers call for it.
 6. **The light gun, mouse and flight stick; then the arcade boards built on the console.**
 
 ## Not known yet

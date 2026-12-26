@@ -147,9 +147,10 @@ static inline void jumped(struct Tdo* t, uint32_t pc) {
 }
 
 // The instructions decoded last, each in the slot its address picks. A slot says what it was decoded from, so nothing
-// has to clear it when the code changes. (No instruction is at 1: that keeps the empty slot 0 from passing for one.)
+// has to clear it when the code changes. (cpuReset puts 1 in slot 0, where no instruction can be: an empty slot
+// would pass for the one at 0.)
 #define DECODED 4096
-static struct Inst decoded[DECODED] = { { .address = 1 } };
+static struct Inst decoded[DECODED];
 
 #define ARM(name) arm60_##name
 #define ARM_V3 1
@@ -186,6 +187,7 @@ static struct Inst decoded[DECODED] = { { .address = 1 } };
 void cpuReset(struct Tdo* t) {
 	struct TdoCpu* const cpu = &t->cpu;
 	memset(cpu, 0, sizeof(*cpu));
+	decoded[0].address = 1;
 	cpu->mode = MODE_SUPERVISOR;
 	cpu->cpsr = MODE_SUPERVISOR | PSR_I | PSR_F;
 	cpu->r[15] = 0;

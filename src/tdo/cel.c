@@ -51,6 +51,7 @@ struct Pixel {
 	uint16_t color;
 	uint16_t multipliers;         // three bits each for red, green and blue
 	uint16_t position;            // the bits 15 and 0 that may go out in the place of the colour's
+	uint16_t mixed;               // what is written, if that doesn't depend on what is there
 	bool clear;
 };
 struct Source {
@@ -59,7 +60,7 @@ struct Source {
 
 static inline uint32_t load(struct Tdo* t, uint32_t address) { return *tdoRam(t, address); }
 
-static uint32_t bits(struct Tdo* t, struct Source* s, int count) {
+static inline uint32_t bits(struct Tdo* t, struct Source* s, int count) {
 	uint32_t const word = load(t, s->at >> 3);
 	uint32_t const shift = s->at & 31;
 	uint64_t both = (uint64_t) word << 32;
@@ -156,15 +157,13 @@ static struct Mixer mixer(struct Tdo* t) {
 
 static int channel(uint32_t color, int i) { return color >> (10 - i * 5) & 31; }
 
-static void plot(struct Tdo* t, const struct Mixer* m, struct Pixel p, int x, int y) {
+// What the pixel processor makes of a pixel and of what is there
+static uint16_t mix(struct Tdo* t, const struct Mixer* m, struct Pixel p, uint32_t there) {
 	uint32_t const flags = t->cels.flags;
 	uint32_t const control = m->half[p.color >> 15];
-	unsigned const half = y & 1 ? 0 : 16;
 	uint32_t const cobs = t->madam.regs[REG_CONTROL / 4];
 	uint32_t out = p.color, position = p.position;
 	if ((control & 0xFFFF) != 0x1F00 || flags & (CCB_XOR | CCB_AV_IS_CONTROL)) {
-		uint32_t there = m->reads[p.color >> 15] ?
-			load(t, m->readBase + (uint32_t) ((y >> 1) * m->readPitch + x) * 4) >> half & 0xFFFF : 0;
 		if (m->reads[p.color >> 15] && cobs & CONTROL_POSITION_THERE) {
 			position = there & 0x8001;
 		}
@@ -230,16 +229,27 @@ static void plot(struct Tdo* t, const struct Mixer* m, struct Pixel p, int x, in
 	case 1: out |= 1; break;
 	case 3: out = (out & ~1u) | (position & 1); break;
 	}
-	uint32_t* const word = tdoRam(t, m->writeBase + (uint32_t) ((y >> 1) * m->writePitch + x) * 4);
-	*word = (*word & 0xFFFF0000u >> half) | (out & 0xFFFF) << half;
-	t->cels.cost += COST_WRITE + (m->reads[p.color >> 15] ? COST_READ : 0);
+	return (uint16_t) out;
+}
+
+// The pixels of one line from left up to right, but not right itself, as far as they are inside the clip window
+static inline void span(struct Tdo* t, const struct Mixer* m, struct Pixel p, int left, int right, int y) {
+	bool const reads = m->reads[p.color >> 15];
+	unsigned const half = y & 1 ? 0 : 16;
+	left = left < 0 ? 0 : left;
+	right = right > m->right ? m->right + 1 : right;
+	for (int x = left; x < right; x++) {
+		uint32_t out = p.mixed;
+		if (reads) {
+			out = mix(t, m, p, load(t, m->readBase + (uint32_t) ((y >> 1) * m->readPitch + x) * 4) >> half & 0xFFFF);
+		}
+		uint32_t* const word = tdoRam(t, m->writeBase + (uint32_t) ((y >> 1) * m->writePitch + x) * 4);
+		*word = (*word & 0xFFFF0000u >> half) | out << half;
+		t->cels.cost += COST_WRITE + (reads ? COST_READ : 0);
+	}
 }
 
 // --- The shape
-
-struct Corner {
-	int64_t x, y;                 // 16.16
-};
 
 static int whole(int64_t v) {
 	v >>= 16;
@@ -250,12 +260,7 @@ enum Facing { NOTHING, DRAWN, WRONG_WAY };
 
 // Draws the four-sided shape. Which way it faces is found on each line, from the edge on the left: going round
 // clockwise that one goes up. So a twisted shape can have one half drawn and the other left out.
-static enum Facing shape(struct Tdo* t, const struct Mixer* m, struct Pixel p, const struct Corner c[4]) {
-	int x[4], y[4];
-	for (int i = 0; i < 4; i++) {
-		x[i] = whole(c[i].x);
-		y[i] = whole(c[i].y);
-	}
+static inline enum Facing shape(struct Tdo* t, const struct Mixer* m, struct Pixel p, const int x[4], const int y[4]) {
 	uint32_t const flags = t->cels.flags;
 	if (y[0] == y[1] && x[1] == x[2] && y[2] == y[3] && x[3] == x[0]) {
 		if (x[0] == x[1] || y[0] == y[3]) {
@@ -267,18 +272,16 @@ static enum Facing shape(struct Tdo* t, const struct Mixer* m, struct Pixel p, c
 		int const left = x[0] < x[1] ? x[0] : x[1], right = x[0] < x[1] ? x[1] : x[0];
 		int const top = y[0] < y[3] ? y[0] : y[3], bottom = y[0] < y[3] ? y[3] : y[0];
 		for (int row = top < 0 ? 0 : top; row < bottom && row <= m->bottom; row++) {
-			for (int at = left < 0 ? 0 : left; at < right && at <= m->right; at++) {
-				plot(t, m, p, at, row);
-			}
+			span(t, m, p, left, right, row);
 		}
 		return DRAWN;
 	}
-	enum Facing result = NOTHING;
 	int top = y[0], bottom = y[0];
 	for (int i = 1; i < 4; i++) {
 		top = y[i] < top ? y[i] : top;
 		bottom = y[i] > bottom ? y[i] : bottom;
 	}
+	enum Facing result = NOTHING;
 	for (int row = top < 0 ? 0 : top; row < bottom && row <= m->bottom; row++) {
 		int cross[4], count = 0;
 		bool up[4];
@@ -293,10 +296,13 @@ static enum Facing shape(struct Tdo* t, const struct Mixer* m, struct Pixel p, c
 			if (row < y[a] || row >= y[b]) {
 				continue;
 			}
-			// Rounded down, so that two shapes agree on the edge they share
-			int64_t const over = (int64_t) (x[b] - x[a]) * (row - y[a]);
-			int const high = y[b] - y[a];
-			int const at = x[a] + (int) (over >= 0 ? over / high : -((-over + high - 1) / high));
+			int at = x[a];
+			if (x[b] != at && row != y[a]) {
+				// Rounded down, so that two shapes agree on the edge they share
+				int64_t const over = (int64_t) (x[b] - x[a]) * (row - y[a]);
+				int const high = y[b] - y[a];
+				at += (int) (over >= 0 ? over / high : -((-over + high - 1) / high));
+			}
 			int k = count++;
 			for (; k && cross[k - 1] > at; k--) {
 				cross[k] = cross[k - 1];
@@ -314,9 +320,7 @@ static enum Facing shape(struct Tdo* t, const struct Mixer* m, struct Pixel p, c
 				continue;
 			}
 			result = result == NOTHING ? DRAWN : result;
-			for (int at = cross[i] < 0 ? 0 : cross[i]; at < cross[i + 1] && at <= m->right; at++) {
-				plot(t, m, p, at, row);
-			}
+			span(t, m, p, cross[i], cross[i + 1], row);
 		}
 	}
 	return result;
@@ -328,38 +332,86 @@ struct Row {
 	int64_t x, y;                 // where the row starts, 16.16
 	int64_t hdx, hdy;             // from one pixel to the next, 12.20, on this row's top edge
 	int64_t hdxNext, hdyNext;     // and on its bottom edge
-	int column;
+	int64_t atX, atY, lowX, lowY; // how far along both edges the next pixel starts, 12.20
+	int cornerX[4], cornerY[4];   // a pixel's corners as whole pixels, clockwise from the top left
+	bool empty;                   // none of its pixels covers anything
 	bool first;                   // no pixel of the cel has been drawn yet
 	int skip;                     // so many of its first pixels aren't there
 };
 
-// A run of pixels. The first one that would be drawn may end the whole cel, if it faces the wrong way: then
-// it returns false
-static bool put(struct Tdo* t, const struct Mixer* m, struct Row* r, struct Pixel p, int count) {
-	struct TdoCels* const c = &t->cels;
-	int const skipped = r->skip < count ? r->skip : count;
-	r->skip -= skipped;
-	count -= skipped;
-	c->cost += COST_SOURCE * (skipped + count);
-	if (p.clear) {
-		r->column += count;
-		return true;
+// Goes along the row by so many pixels, to where the right corners of the last one are
+static inline void along(const struct TdoCels* c, struct Row* r, int count) {
+	r->atX += r->hdx * count;
+	r->atY += r->hdy * count;
+	r->lowX += r->hdxNext * count;
+	r->lowY += r->hdyNext * count;
+	r->cornerX[1] = whole(r->x + (r->atX >> 4));
+	r->cornerY[1] = whole(r->y + (r->atY >> 4));
+	r->cornerX[2] = whole(r->x + c->vdx + (r->lowX >> 4));
+	r->cornerY[2] = whole(r->y + c->vdy + (r->lowY >> 4));
+}
+
+// The next pixel's corners: its left ones are the last one's right ones. False if those are the same, so that it
+// covers nothing: most pixels of a cel that is made much smaller are like that.
+static inline bool step(const struct TdoCels* c, struct Row* r) {
+	int* const x = r->cornerX;
+	int* const y = r->cornerY;
+	x[0] = x[1];
+	y[0] = y[1];
+	x[3] = x[2];
+	y[3] = y[2];
+	along(c, r, 1);
+	return ((x[0] ^ x[1]) | (y[0] ^ y[1]) | (x[2] ^ x[3]) | (y[2] ^ y[3])) != 0;
+}
+
+static void startRow(const struct TdoCels* c, struct Row* r, int width) {
+	int* const x = r->cornerX;
+	int* const y = r->cornerY;
+	r->hdxNext = r->hdx + c->hddx;
+	r->hdyNext = r->hdy + c->hddy;
+	r->skip = c->pre0 >> 24 & 15;
+	r->atX = r->atY = r->lowX = r->lowY = 0;
+	along(c, r, width);
+	x[0] = x[1];
+	y[0] = y[1];
+	x[3] = x[2];
+	y[3] = y[2];
+	r->atX = r->atY = r->lowX = r->lowY = 0;
+	along(c, r, 0);
+	// If its ends are in one column or on one line, so is all between them
+	r->empty = (x[0] == x[1] && x[1] == x[2] && x[2] == x[3]) || (y[0] == y[1] && y[1] == y[2] && y[2] == y[3]);
+}
+
+// Draws the pixel that step came to. The first one that would be drawn may end the whole cel, if it faces the wrong
+// way: then it returns false
+static inline bool draw(struct Tdo* t, const struct Mixer* m, struct Row* r, struct Pixel p) {
+	enum Facing const facing = shape(t, m, p, r->cornerX, r->cornerY);
+	if (facing == WRONG_WAY && r->first && t->cels.flags & CCB_WRONG_WAY_ENDS) {
+		return false;
 	}
-	for (int end = r->column + count; r->column < end; r->column++) {
-		int64_t const n = r->column;
-		struct Corner const corners[4] = {
-			{ r->x + (r->hdx * n >> 4), r->y + (r->hdy * n >> 4) },
-			{ r->x + (r->hdx * (n + 1) >> 4), r->y + (r->hdy * (n + 1) >> 4) },
-			{ r->x + c->vdx + (r->hdxNext * (n + 1) >> 4), r->y + c->vdy + (r->hdyNext * (n + 1) >> 4) },
-			{ r->x + c->vdx + (r->hdxNext * n >> 4), r->y + c->vdy + (r->hdyNext * n >> 4) },
-		};
-		enum Facing const facing = shape(t, m, p, corners);
-		if (facing == WRONG_WAY && r->first && c->flags & CCB_WRONG_WAY_ENDS) {
-			return false;
-		}
-		r->first = r->first && facing == NOTHING;
-	}
+	r->first = r->first && facing == NOTHING;
 	return true;
+}
+
+// The pixels of a cel by their value, worked out when they first come up
+struct Known {
+	struct Pixel pixel[256];
+	bool have[256];
+};
+
+static inline struct Pixel known(struct Tdo* t, const struct Mixer* m, struct Known* k, uint32_t v, int depth) {
+	if (depth <= 8 && k->have[v]) {
+		return k->pixel[v];
+	}
+	struct Pixel p = decode(t, v);
+	if (!m->reads[p.color >> 15]) {
+		p.mixed = mix(t, m, p, 0);
+	}
+	if (depth <= 8) {
+		k->have[v] = true;
+		k->pixel[v] = p;
+	}
+	return p;
 }
 
 static void drawCel(struct Tdo* t, uint32_t source) {
@@ -371,6 +423,8 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 		return;
 	}
 	int const depth = depths[type];
+	struct Known memory;
+	memset(memory.have, 0, sizeof(memory.have));
 	bool const packed = c->flags & CCB_PACKED;
 	// A source laid out as a frame buffer: two lines to a row of words, and the count is of those
 	bool const framed = !packed && depth == 16 && c->pre1 & 0x800;
@@ -379,50 +433,70 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 	uint32_t const words = (depth >= 8 ? c->pre1 >> 16 & 0x3FF : c->pre1 >> 24) + 2;
 	struct Row r = { .x = c->x, .y = c->y, .hdx = c->hdx, .hdy = c->hdy, .first = true };
 	for (int line = 0; line < lines; line++) {
-		r.hdxNext = r.hdx + c->hddx;
-		r.hdyNext = r.hdy + c->hddy;
-		r.column = 0;
+		// (A packed row can have more pixels than any screen has: 1024 words of packets)
+		startRow(c, &r, packed ? 1 << 18 : width);
 		c->cost += COST_ROW;
-		r.skip = c->pre0 >> 24 & 15;
 		if (packed) {
 			struct Source s = { source << 3 };
 			uint32_t const next = source + (bits(t, &s, depth >= 8 ? 16 : 8) & 0x3FF) * 4 + 8;
 			while ((s.at >> 3) < next) {
 				uint32_t const packet = bits(t, &s, 8);
-				int const count = (packet & 63) + 1;
-				if (packet >> 6 == 0) {
+				int const kind = packet >> 6;
+				if (!kind) {
 					break;
-				} else if (packet >> 6 == 2) {
-					put(t, &m, &r, (struct Pixel) { .clear = true }, count);
-				} else if (packet >> 6 == 3) {
-					if (!put(t, &m, &r, decode(t, bits(t, &s, depth)), count)) {
-						return;
+				}
+				int count = (packet & 63) + 1;
+				struct Pixel p = { .clear = true };
+				if (kind == 3) {
+					p = known(t, &m, &memory, bits(t, &s, depth), depth);
+				}
+				if (kind != 1 && (p.clear || r.empty)) {
+					c->cost += COST_SOURCE * count;
+					int const skipped = r.skip < count ? r.skip : count;
+					r.skip -= skipped;
+					along(c, &r, count - skipped);
+					continue;
+				}
+				for (; count; count--) {
+					c->cost += COST_SOURCE;
+					uint32_t const at = s.at;
+					s.at += kind == 1 ? depth : 0;
+					if (r.skip) {
+						r.skip--;
+						continue;
 					}
-				} else {
-					for (int i = 0; i < count; i++) {
-						if (!put(t, &m, &r, decode(t, bits(t, &s, depth)), 1)) {
-							return;
-						}
+					if (r.empty || !step(c, &r)) {
+						continue;
+					}
+					if (kind == 1) {
+						p = known(t, &m, &memory, bits(t, &(struct Source) { at }, depth), depth);
+					}
+					if (!p.clear && !draw(t, &m, &r, p)) {
+						return;
 					}
 				}
 			}
 			source = next;
-		} else if (framed) {
-			for (int i = 0; i < width; i++) {
-				uint32_t const word = load(t, source + (uint32_t) i * 4);
-				if (!put(t, &m, &r, decode(t, line & 1 ? word & 0xFFFF : word >> 16), 1)) {
-					return;
-				}
-			}
-			source += line & 1 ? words * 4 : 0;
 		} else {
-			struct Source s = { source << 3 };
-			for (int i = 0; i < width; i++) {
-				if (!put(t, &m, &r, decode(t, bits(t, &s, depth)), 1)) {
+			int const skipped = r.skip < width ? r.skip : width;
+			c->cost += COST_SOURCE * (r.empty ? width : skipped);
+			for (int i = r.empty ? width : skipped; i < width; i++) {
+				c->cost += COST_SOURCE;
+				if (!step(c, &r)) {
+					continue;
+				}
+				uint32_t v;
+				if (framed) {
+					v = load(t, source + (uint32_t) i * 4) >> (line & 1 ? 0 : 16) & 0xFFFF;
+				} else {
+					v = bits(t, &(struct Source) { (source << 3) + (uint32_t) (i * depth) }, depth);
+				}
+				struct Pixel const p = known(t, &m, &memory, v, depth);
+				if (!p.clear && !draw(t, &m, &r, p)) {
 					return;
 				}
 			}
-			source += words * 4;
+			source += !framed || line & 1 ? words * 4 : 0;
 		}
 		r.x += c->vdx;
 		r.y += c->vdy;
