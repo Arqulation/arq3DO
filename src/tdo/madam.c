@@ -223,6 +223,9 @@ static int answer(struct Tdo* t, struct TdoDevice* d, uint8_t* out) {
 		out[8] = d->buttons & 0xF0;
 		return 9;
 	}
+	case TDO_PANEL:
+		out[0] = 0xC0, out[1] = 0, out[2] = (uint8_t) d->buttons;
+		return 3;
 	default:
 		out[0] = (uint8_t) (0x80 | d->buttons >> 8);
 		out[1] = (uint8_t) d->buttons;

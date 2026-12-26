@@ -26,8 +26,11 @@ and isn't planned.
    walls with a slanted top are drawn a column at a time. Left: 32-bit ARM, about a quarter slower than 64-bit.
 6. **The light gun, mouse and flight stick; then the arcade boards built on the console.** (started: src/tdo/madam.c has
    what each answers the console, as the drivers in the consoles' ROMs and on a disc read it;
-   those drivers read all three right, and a light-gun game's menu is played with the gun) To do: a game with the mouse or the
-   flight stick, two guns, a gun on a PAL console.
+   those drivers read all three right, and a light-gun game's menu is played with the gun) The three games of the arcade
+   board start and are played: two have two guns, each with its coin slot, start and service buttons; the third has two
+   trackballs, which are mice, and a panel, a device of three bytes (number C0) with both players' coins and starts. The
+   board's ROM is half a console's, and is taken to be there twice. To do: a home game with the mouse or the flight stick,
+   a gun on a PAL console.
 
 ## Not known yet
 

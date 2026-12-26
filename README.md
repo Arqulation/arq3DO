@@ -10,6 +10,10 @@ The ROM of a 3DO console, in the system folder or a folder `3do` in it. It is fo
 doesn't matter; `panafz10.bin`, `panafz1.bin` and `goldstar.bin` are the usual ones. The Japanese consoles have a
 second ROM with their characters (`panafz1j-kanji.bin`).
 
+The arcade games of American Laser Games' 3DO board need the board's own ROM, `saot_rom2.bin`, unpacked beside the
+others. Select is the coin slot, L3 the service button; the guns are aimed as the Gun Input option says, and a trackball
+turns with the left stick, the directions or a mouse.
+
 Discs: `.chd`, `.cue`, `.iso`, `.m3u`, or a `.zip` or `.7z` with one inside.
 
 ## Building

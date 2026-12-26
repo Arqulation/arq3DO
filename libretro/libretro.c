@@ -29,7 +29,7 @@ static bool loaded;
 
 static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_3do_bios", "Console", NULL,
-		"Whose console it is, by its ROM in the system folder. Auto takes the first one found, in this order. Applies on Restart.",
+		"Whose console it is, by its ROM in the system folder. Auto takes the first one found, in this order. Arcade games always use their own board's. Applies on Restart.",
 		NULL, "system", { { "auto", "Auto" }, { "fz10", "Panasonic FZ-10" }, { "fz1", "Panasonic FZ-1" }, { "goldstar", "Goldstar GDO-101M" },
 			{ "try", "Sanyo TRY (Japan)" }, { "fz1j", "Panasonic FZ-1 (Japan)" }, { "fz10j", "Panasonic FZ-10 (Japan)" },
 			{ "fz10e", "Panasonic FZ-10 (Europe)" }, { "fz1e", "Panasonic FZ-1 (Europe)" }, { NULL, NULL } }, "auto" },
@@ -219,7 +219,7 @@ static const uint32_t kanjiRoms[] = { 0x45F478B1, 0xFF7393DE };
 
 static uint8_t* readRom(const char* path, size_t* size) {
 	struct stat about;
-	bool const fits = !stat(path, &about) && S_ISREG(about.st_mode) && about.st_size == TDO_ROM_SIZE;
+	bool const fits = !stat(path, &about) && S_ISREG(about.st_mode) && (about.st_size == TDO_ROM_SIZE || about.st_size == TDO_ROM_SIZE / 2);
 	return fits ? arqReadFile(path, size) : NULL;
 }
 
@@ -244,7 +244,7 @@ static int findRoms(const char* wanted) {
 			size_t size = 0;
 			uint8_t* const data = readRom(path, &size);
 			int const which = data ? tdoRomFind(data, size) : -1;
-			if (which >= 0 && (best < 0 || which < best) && (!strcmp(wanted, "auto") || !strcmp(wanted, tdoRoms[which].key))) {
+			if (which >= 0 && (best < 0 || which < best) && (strcmp(wanted, "auto") ? !strcmp(wanted, tdoRoms[which].key) : !tdoRoms[which].arcade)) {
 				best = which;
 				tdoSetRom(tdo.rom, data, size);
 			}
@@ -278,10 +278,18 @@ bool retro_load_game(const struct retro_game_info* game) {
 		return false;
 	}
 	readOptions();
+	if (!firstDisc(game ? game->path : NULL)) {
+		arqLoadError(environ_cb, logger, "arq3DO", "the disc can't be read");
+		return false;
+	}
 	const char* const option = optionValue(environ_cb, "arq_3do_bios");
-	const char* const wanted = option ? option : "auto";
+	enum TdoCabinet const cabinet = tdo.disc ? tdoCabinet(tdo.disc) : TDO_CONSOLE;
+	controlsCabinet(cabinet);
+	// (an arcade game runs on nothing but its own board)
+	const char* const wanted = cabinet != TDO_CONSOLE ? "alg" : option ? option : "auto";
 	int const rom = findRoms(wanted);
 	if (rom < 0) {
+		closeDisc();
 		arqLoadError(environ_cb, logger, "arq3DO", "the %s's ROM (%s) isn't in the system folder", usualRom(wanted)->name, usualRom(wanted)->file);
 		return false;
 	}
@@ -292,10 +300,6 @@ bool retro_load_game(const struct retro_game_info* game) {
 		arqLoadError(environ_cb, logger, "arq3DO", "without the characters' ROM (panafz1j-kanji.bin), Japanese text is missing");
 	}
 	tdo.pal = tdoRoms[rom].pal;
-	if (!firstDisc(game ? game->path : NULL)) {
-		arqLoadError(environ_cb, logger, "arq3DO", "the disc can't be read");
-		return false;
-	}
 	tdoPower(&tdo);
 	loaded = true;
 	controlsDescribe(environ_cb);

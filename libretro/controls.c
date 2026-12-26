@@ -32,12 +32,24 @@ static const struct Button stickButtons[] = {
 static const struct Button gunButtons[] = {
 	{ ID(B), TDO_GUN_TRIGGER, "Trigger" }, { ID(A), TDO_GUN_HOLSTER, "Reload" }, { ID(START), TDO_GUN_START, "Start" }, { 0, 0, NULL },
 };
+// The arcade cabinets': a gun has its player's coin slot and start button; the trackballs have a panel beside them
+static const struct Button cabinetGunButtons[] = {
+	{ ID(B), TDO_GUN_TRIGGER, "Trigger" }, { ID(A), TDO_GUN_HOLSTER, "Holster" }, { ID(START), TDO_GUN_START, "Start" },
+	{ ID(SELECT), TDO_GUN_COIN, "Coin" }, { ID(L3), TDO_GUN_SERVICE, "Service" }, { 0, 0, NULL },
+};
+static const struct Button panelButtons[2][8] = {
+	{ { ID(START), TDO_PANEL_START_1, "Start" }, { ID(SELECT), TDO_PANEL_COIN_1, "Coin" }, { ID(L3), TDO_PANEL_SERVICE, "Service" },
+		{ ID(UP), 0, "Trackball Up" }, { ID(DOWN), 0, "Trackball Down" }, { ID(LEFT), 0, "Trackball Left" }, { ID(RIGHT), 0, "Trackball Right" }, { 0, 0, NULL } },
+	{ { ID(START), TDO_PANEL_START_2, "Start" }, { ID(SELECT), TDO_PANEL_COIN_2, "Coin" }, { ID(L3), TDO_PANEL_SERVICE, "Service" },
+		{ ID(UP), 0, "Trackball Up" }, { ID(DOWN), 0, "Trackball Down" }, { ID(LEFT), 0, "Trackball Left" }, { ID(RIGHT), 0, "Trackball Right" }, { 0, 0, NULL } },
+};
 static const struct Button mouseButtons[] = {
 	{ ID(B), TDO_MOUSE_LEFT, "Left Button" }, { ID(Y), TDO_MOUSE_MIDDLE, "Middle Button" }, { ID(A), TDO_MOUSE_RIGHT, "Right Button" },
 	{ ID(START), TDO_MOUSE_SHIFT, "Shift Button" }, { 0, 0, NULL },
 };
 
 static unsigned devices[TDO_PORTS];
+static enum TdoCabinet cabinet;
 static int ports = 2;
 static int deadzone;          // of 32767
 static int mouseScale = 100;  // percent
@@ -60,7 +72,19 @@ void controlsEnvironment(retro_environment_t cb) {
 	controlsReset();
 }
 
-static const struct Button* buttonsOf(unsigned device) {
+// What is in a port, as the frontend's devices go; an arcade game's are its cabinet's
+static unsigned deviceIn(unsigned port) {
+	if (cabinet == TDO_CONSOLE) {
+		return devices[port];
+	}
+	return port > 1 ? RETRO_DEVICE_NONE : cabinet == TDO_CABINET_GUNS ? DEVICE_GUN : DEVICE_MOUSE;
+}
+
+static const struct Button* buttonsOf(unsigned port) {
+	if (cabinet != TDO_CONSOLE) {
+		return cabinet == TDO_CABINET_GUNS ? cabinetGunButtons : panelButtons[port & 1];
+	}
+	unsigned const device = devices[port];
 	return device == DEVICE_MOUSE ? mouseButtons : device == DEVICE_GUN ? gunButtons : device == DEVICE_STICK ? stickButtons : padButtons;
 }
 
@@ -68,19 +92,22 @@ void controlsDescribe(retro_environment_t cb) {
 	static struct retro_input_descriptor d[TDO_PORTS * 17 + 1];
 	int count = 0;
 	for (unsigned port = 0; port < TDO_PORTS; port++) {
-		if (devices[port] == RETRO_DEVICE_NONE) {
+		if (deviceIn(port) == RETRO_DEVICE_NONE) {
 			continue;
 		}
-		for (const struct Button* b = buttonsOf(devices[port]); b->name; b++) {
+		for (const struct Button* b = buttonsOf(port); b->name; b++) {
 			d[count++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_JOYPAD, 0, b->id, b->name };
 		}
-		if (devices[port] == DEVICE_STICK) {
+		if (deviceIn(port) == DEVICE_STICK) {
 			d[count++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Stick X" };
 			d[count++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Stick Y" };
 			d[count++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y, "Throttle" };
-		} else if (devices[port] == DEVICE_GUN && aim == AIM_STICK) {
+		} else if (deviceIn(port) == DEVICE_GUN && aim == AIM_STICK) {
 			d[count++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Aim X" };
 			d[count++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Aim Y" };
+		} else if (cabinet == TDO_CABINET_BALLS) {
+			d[count++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Trackball X" };
+			d[count++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Trackball Y" };
 		}
 	}
 	d[count] = (struct retro_input_descriptor) { 0, 0, 0, 0, NULL };
@@ -111,6 +138,8 @@ void controlsDevice(unsigned port, unsigned device) {
 	}
 }
 
+void controlsCabinet(enum TdoCabinet which) { cabinet = which; }
+
 void controlsReset(void) {
 	memset(mouseRest, 0, sizeof(mouseRest));
 	for (int i = 0; i < TDO_PORTS; i++) {
@@ -132,7 +161,18 @@ static int axis(retro_input_state_t state, unsigned port, unsigned index, unsign
 static int within(int v, int most) { return v < 0 ? 0 : v > most ? most : v; }
 
 static void readMouse(struct TdoDevice* d, unsigned port, retro_input_state_t state) {
-	int const moved[2] = { state(port, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_X), state(port, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_Y) };
+	int moved[2] = { state(port, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_X), state(port, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_Y) };
+	if (cabinet == TDO_CABINET_BALLS) {
+		// A trackball turns with the stick or the directions too, this far a field at most
+		enum { TURN = 16 };
+		static const unsigned back[2] = { ID(LEFT), ID(UP) }, on[2] = { ID(RIGHT), ID(DOWN) };
+		static const unsigned axes[2] = { RETRO_DEVICE_ID_ANALOG_X, RETRO_DEVICE_ID_ANALOG_Y };
+		for (int i = 0; i < 2; i++) {
+			moved[i] += axis(state, port, RETRO_DEVICE_INDEX_ANALOG_LEFT, axes[i]) * TURN / 32767;
+			moved[i] += state(port, RETRO_DEVICE_JOYPAD, 0, on[i]) ? TURN : 0;
+			moved[i] -= state(port, RETRO_DEVICE_JOYPAD, 0, back[i]) ? TURN : 0;
+		}
+	}
 	int whole[2];
 	for (int i = 0; i < 2; i++) {
 		int const v = moved[i] * mouseScale + mouseRest[port][i];
@@ -168,6 +208,7 @@ static void readGun(struct TdoDevice* d, unsigned port, retro_input_state_t stat
 		d->buttons |= away || GUN(TRIGGER) ? TDO_GUN_TRIGGER : 0;
 		d->buttons |= GUN(AUX_A) ? TDO_GUN_HOLSTER : 0;
 		d->buttons |= GUN(START) ? TDO_GUN_START : 0;
+		d->buttons |= cabinet == TDO_CABINET_GUNS && GUN(SELECT) ? TDO_GUN_COIN : 0;
 #undef GUN
 	}
 	d->x = at[0];
@@ -176,8 +217,9 @@ static void readGun(struct TdoDevice* d, unsigned port, retro_input_state_t stat
 
 void controlsRead(struct Tdo* t, retro_input_state_t state) {
 	t->padCount = 0;
-	for (unsigned port = 0; port < (unsigned) ports; port++) {
-		unsigned const device = devices[port];
+	uint32_t panel = 0;
+	for (unsigned port = 0; port < (cabinet == TDO_CONSOLE ? (unsigned) ports : 2); port++) {
+		unsigned const device = deviceIn(port);
 		if (device == RETRO_DEVICE_NONE) {
 			continue;             // (the next one is plugged in in its place)
 		}
@@ -187,8 +229,12 @@ void controlsRead(struct Tdo* t, retro_input_state_t state) {
 			*d = (struct TdoDevice) { .kind = kind };
 		}
 		d->buttons = 0;
-		for (const struct Button* b = buttonsOf(device); b->name; b++) {
+		for (const struct Button* b = buttonsOf(port); b->name; b++) {
 			d->buttons |= state(port, RETRO_DEVICE_JOYPAD, 0, b->id) ? b->button : 0;
+		}
+		if (cabinet == TDO_CABINET_BALLS) {
+			panel |= d->buttons;
+			d->buttons = 0;       // (a ball has none)
 		}
 		if (kind == TDO_MOUSE) {
 			readMouse(d, port, state);
@@ -199,6 +245,9 @@ void controlsRead(struct Tdo* t, retro_input_state_t state) {
 			d->y = (32768 - axis(state, port, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y)) >> 6;
 			d->z = (32768 - axis(state, port, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y)) >> 6;
 		}
+	}
+	if (cabinet == TDO_CABINET_BALLS) {
+		t->pads[t->padCount++] = (struct TdoDevice) { .kind = TDO_PANEL, .buttons = panel };
 	}
 }
 

@@ -29,7 +29,9 @@
 #include <zlib.h>
 
 static struct Tdo t;
-static struct TdoDevice device;  // before the pad
+static struct TdoDevice devices[3];  // before the pad
+static int deviceCount;
+static bool panel;            // an arcade panel in the pad's place
 
 static struct Press { unsigned held; int from, to; } presses[512];
 static int pressCount;
@@ -110,8 +112,14 @@ int main(int argc, char** argv) {
 		case 'J': recompiler = true; break;
 		case 'P': {
 			char kind = 0;
-			sscanf(optarg, "%c%*[a-z],%d,%d", &kind, &device.x, &device.y);
-			device.kind = kind == 'm' ? TDO_MOUSE : kind == 'g' ? TDO_GUN : TDO_STICK;
+			struct TdoDevice d = { 0 };
+			sscanf(optarg, "%c%*[a-z],%d,%d", &kind, &d.x, &d.y);
+			d.kind = kind == 'm' ? TDO_MOUSE : kind == 'g' ? TDO_GUN : TDO_STICK;
+			if (kind == 'p') {
+				panel = true;
+			} else if (deviceCount < 3) {
+				devices[deviceCount++] = d;
+			}
 			break;
 		}
 		case 'H': states = true; break;
@@ -129,7 +137,7 @@ int main(int argc, char** argv) {
 		fprintf(stderr, "%s: not a disc\n", disc);
 		return 2;
 	}
-	t.padCount = device.kind != TDO_PAD ? 2 : 1;
+	t.padCount = deviceCount + 1;
 	if (recompiler) {
 		jitInit(&t);
 	}
@@ -162,13 +170,15 @@ int main(int argc, char** argv) {
 			}
 			unsigned const held = pressed(i);
 			t.pads[t.padCount - 1].buttons = held & 0xFFFF;
-			if (device.kind != TDO_PAD) {
-				bool const moves = device.kind == TDO_MOUSE;
-				t.pads[0].kind = device.kind;
-				t.pads[0].buttons = held >> 16;
-				t.pads[0].x = moves ? t.pads[0].x + device.x : device.x;
-				t.pads[0].y = moves ? t.pads[0].y + device.y : device.y;
-				t.pads[0].z = 512;
+			t.pads[t.padCount - 1].kind = panel ? TDO_PANEL : TDO_PAD;
+			for (int k = 0; k < deviceCount; k++) {
+				struct TdoDevice* const d = &t.pads[k];
+				bool const moves = devices[k].kind == TDO_MOUSE;
+				d->kind = devices[k].kind;
+				d->buttons = deviceCount == 1 ? held >> 16 : k < 2 ? held >> (16 + 8 * k) & 0xFF : 0;
+				d->x = moves ? d->x + devices[k].x : devices[k].x;
+				d->y = moves ? d->y + devices[k].y : devices[k].y;
+				d->z = 512;
 			}
 			tdoRunField(&t);
 			clock_t const ran = clock();

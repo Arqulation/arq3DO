@@ -164,9 +164,11 @@ struct TdoDrive {
 };
 
 // What can be plugged in, and what the player does with it
-enum TdoDeviceKind { TDO_PAD, TDO_MOUSE, TDO_GUN, TDO_STICK };
+enum TdoDeviceKind { TDO_PAD, TDO_MOUSE, TDO_GUN, TDO_STICK, TDO_PANEL };
 enum { TDO_PORTS = 8 };
 enum { TDO_MOUSE_LEFT = 0x80, TDO_MOUSE_MIDDLE = 0x40, TDO_MOUSE_RIGHT = 0x20, TDO_MOUSE_SHIFT = 0x10 };
+// An arcade cabinet's panel: both players' start buttons and coin slots
+enum { TDO_PANEL_COIN_1 = 0x20, TDO_PANEL_COIN_2 = 0x10, TDO_PANEL_START_2 = 0x04, TDO_PANEL_START_1 = 0x02, TDO_PANEL_SERVICE = 0x01 };
 enum { TDO_GUN_TRIGGER = 0x80, TDO_GUN_SERVICE = 0x40, TDO_GUN_COIN = 0x20, TDO_GUN_START = 0x10, TDO_GUN_HOLSTER = 0x08 };
 enum {
 	TDO_STICK_FIRE = 0x8000, TDO_STICK_A = 0x4000, TDO_STICK_B = 0x2000, TDO_STICK_C = 0x1000,
@@ -351,13 +353,16 @@ struct TdoRom {
 	const char* key;              // the machine option's value for it
 	const char* file;             // what it is usually called
 	const char* name;
-	bool pal, kanji;
+	bool pal, kanji, arcade;
 };
 extern const struct TdoRom tdoRoms[];
 extern const int tdoRomCount;
 // Which ROM this is, or -1; and it put in the machine
 uint32_t tdoRomCrc(const uint8_t* data, size_t size);
 int tdoRomFind(const uint8_t* data, size_t size);
+// The arcade games' cabinets: two guns with their own coin slots, or two trackballs and a panel
+enum TdoCabinet { TDO_CONSOLE, TDO_CABINET_GUNS, TDO_CABINET_BALLS };
+enum TdoCabinet tdoCabinet(struct Disc* disc);
 void tdoSetRom(uint32_t* rom, const uint8_t* data, size_t size);
 
 #endif

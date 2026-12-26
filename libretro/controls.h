@@ -13,6 +13,7 @@ void controlsEnvironment(retro_environment_t cb);   // tells the frontend the de
 void controlsDescribe(retro_environment_t cb);      // and what their buttons are called
 void controlsOptions(retro_environment_t cb);
 void controlsDevice(unsigned port, unsigned device);
+void controlsCabinet(enum TdoCabinet cabinet);      // an arcade game has its cabinet's controls, whatever the ports say
 void controlsReset(void);
 void controlsRead(struct Tdo* t, retro_input_state_t state);
 void controlsDraw(struct Tdo* t);                   // the crosshairs, over the finished picture
