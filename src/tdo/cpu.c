@@ -146,6 +146,11 @@ static inline void jumped(struct Tdo* t, uint32_t pc) {
 	waiting(t);
 }
 
+// The instructions decoded last, each in the slot its address picks. A slot says what it was decoded from, so nothing
+// has to clear it when the code changes. (No instruction is at 1: that keeps the empty slot 0 from passing for one.)
+#define DECODED 4096
+static struct Inst decoded[DECODED] = { { .address = 1 } };
+
 #define ARM(name) arm60_##name
 #define ARM_V3 1
 #define ARM_FIQ 1
@@ -162,6 +167,7 @@ static inline void jumped(struct Tdo* t, uint32_t pc) {
 #define ARM_FETCH_NEEDED(t, pc, thumb) true
 #define ARM_BLOCK_ADDRESS(t, address) ((address) & ~3u)
 #define ARM_IRQ_TAKEN(t, pc) ((void) 0)
+#define ARM_DECODED(t, address) (&decoded[(address) >> 2 & (DECODED - 1)])
 // CLIO's only line is the FIQ
 #define ARM_IRQ_LINE(t) false
 #define ARM_FIQ_LINE(t) clioFiqLine(t)
