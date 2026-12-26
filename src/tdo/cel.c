@@ -130,6 +130,10 @@ struct Mixer {
 	int readPitch, writePitch;
 	int right, bottom;            // the last column and line that may be drawn
 	bool reads[2];
+	// A 16-bit colour of its own that nothing is done to but this: its lowest bit chosen, then bits cleared and set
+	bool straight;
+	uint16_t keep, set;
+	uint8_t blue;
 };
 
 static int pitch(uint32_t code) {
@@ -153,6 +157,13 @@ static struct Mixer mixer(struct Tdo* t) {
 	for (int i = 0; i < 2; i++) {
 		m.reads[i] = m.half[i] & 0x8000 || (m.half[i] >> 6 & 3) == 2;
 	}
+	uint32_t const cobs = r[REG_CONTROL / 4];
+	unsigned const top = cobs >> 30, low = cobs >> 28 & 3;
+	m.straight = c->pre0 & 0x10 && depths[c->pre0 & 7] == 16 && !(c->flags & (CCB_XOR | CCB_AV_IS_CONTROL)) &&
+		(m.half[0] & 0xFFFF) == 0x1F00 && (m.half[1] & 0xFFFF) == 0x1F00 && top != 3 && low != 3;
+	m.keep = (uint16_t) ((top ? 0xFFFF : 0x7FFF) & (low ? 0xFFFF : 0xFFFE));
+	m.set = (uint16_t) ((top == 1 ? 0x8000 : 0) | (low == 1));
+	m.blue = (c->flags & CCB_PACKED ? cobs >> 20 : c->pre1 >> 12) & 3;
 	return m;
 }
 
@@ -404,6 +415,12 @@ static inline struct Pixel known(struct Tdo* t, const struct Mixer* m, struct Kn
 	if (depth <= 8 && k->have[v]) {
 		return k->pixel[v];
 	}
+	if (m->straight) {
+		uint16_t const color = lowBlue(v, m->blue);
+		bool const black = !(color & 0x7FFF) && !(t->cels.flags & CCB_NO_BLACK);
+		return (struct Pixel) { .color = color, .mixed = (uint16_t) (((color | (black ? 0x0400 : 0)) & m->keep) | m->set),
+			.clear = !(v & 0x7FFF) && !(t->cels.flags & CCB_BACKGROUND) };
+	}
 	struct Pixel p = decode(t, v);
 	if (!m->reads[p.color >> 15]) {
 		p.mixed = mix(t, m, p, 0);
@@ -413,6 +430,29 @@ static inline struct Pixel known(struct Tdo* t, const struct Mixer* m, struct Kn
 		k->pixel[v] = p;
 	}
 	return p;
+}
+
+// An upright cel's row
+struct Strip {
+	int64_t x, hdx;
+	int top, bottom;              // the screen's lines it covers, but not bottom itself
+	int column;                   // the next pixel
+};
+
+static inline int stripEdge(const struct Strip* s, int column) { return whole(s->x + (s->hdx * column >> 4)); }
+
+// Whether the next pixel is off the screen's sides or covers nothing
+static inline bool stripMisses(const struct Mixer* m, const struct Strip* s) {
+	int const left = stripEdge(s, s->column), right = stripEdge(s, s->column + 1);
+	return left == right || right <= 0 || left > m->right;
+}
+
+// The next pixels, all of one colour
+static inline void fillStrip(struct Tdo* t, const struct Mixer* m, struct Strip* s, struct Pixel p, int count) {
+	int const left = stripEdge(s, s->column), right = stripEdge(s, s->column += count);
+	for (int y = s->top; y < s->bottom; y++) {
+		span(t, m, p, left, right, y);
+	}
 }
 
 static void drawCel(struct Tdo* t, uint32_t source) {
@@ -432,14 +472,19 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 	int const lines = ((c->pre0 >> 6 & 0x3FF) + 1) << framed;
 	int const width = (c->pre1 & 0x7FF) + 1;
 	uint32_t const words = (depth >= 8 ? c->pre1 >> 16 & 0x3FF : c->pre1 >> 24) + 2;
-	// A cel drawn as it is, each pixel on one of the screen's
-	bool const plain = c->hdx == 0x100000 && !c->hdy && !c->hddx && !c->hddy && !c->vdx && c->vdy == 0x10000 &&
-		c->flags & CCB_CLOCKWISE;
+	// A cel that is only placed, or made larger or smaller, but not turned: every row is a strip of the screen's lines
+	bool const upright = c->hdx > 0 && !c->hdy && !c->hddx && !c->hddy && !c->vdx && c->vdy > 0 && c->flags & CCB_CLOCKWISE;
 	struct Row r = { .x = c->x, .y = c->y, .hdx = c->hdx, .hdy = c->hdy, .first = true };
 	for (int line = 0; line < lines; line++) {
 		// (A packed row can have more pixels than any screen has: 1024 words of packets)
 		startRow(c, &r, packed ? 1 << 18 : width);
 		c->cost += COST_ROW;
+		struct Strip strip = { .x = r.x, .hdx = r.hdx, .top = r.cornerY[1], .bottom = r.cornerY[2] };
+		if (upright) {
+			strip.top = strip.top < 0 ? 0 : strip.top;
+			strip.bottom = strip.bottom > m.bottom ? m.bottom + 1 : strip.bottom;
+			r.empty |= strip.top >= strip.bottom;
+		}
 		if (packed) {
 			struct Source s = { source << 3 };
 			uint32_t const next = source + (bits(t, &s, depth >= 8 ? 16 : 8) & 0x3FF) * 4 + 8;
@@ -458,7 +503,34 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 					c->cost += COST_SOURCE * count;
 					int const skipped = r.skip < count ? r.skip : count;
 					r.skip -= skipped;
-					along(c, &r, count - skipped);
+					strip.column += count - skipped;
+					if (!upright) {
+						along(c, &r, count - skipped);
+					}
+					continue;
+				}
+				if (upright) {
+					c->cost += COST_SOURCE * count;
+					int const skipped = r.skip < count ? r.skip : count;
+					r.skip -= skipped;
+					s.at += kind == 1 ? (uint32_t) (skipped * depth) : 0;
+					count -= skipped;
+					if (kind == 3 && (strip.bottom - strip.top == 1 || !m.reads[p.color >> 15])) {
+						fillStrip(t, &m, &strip, p, count);
+						continue;
+					}
+					for (; count; count--) {
+						if (kind == 1 && !r.empty) {
+							p = known(t, &m, &memory, bits(t, &s, depth), depth);
+						} else {
+							s.at += kind == 1 ? depth : 0;
+						}
+						if (p.clear) {
+							strip.column++;
+						} else {
+							fillStrip(t, &m, &strip, p, 1);
+						}
+					}
 					continue;
 				}
 				for (; count; count--) {
@@ -484,20 +556,11 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 		} else {
 			int const skipped = r.skip < width ? r.skip : width;
 			c->cost += COST_SOURCE * (r.empty ? width : skipped);
-			int from = r.empty ? width : skipped, to = width;
-			int const left = whole(r.x) - skipped, y = whole(r.y);    // where the source's first pixel would be
-			if (plain && !r.empty) {
-				c->cost += COST_SOURCE * (width - skipped);
-				from = left + from < 0 ? -left : from;
-				to = left + to > m.right + 1 ? m.right + 1 - left : to;
-				to = y < 0 || y > m.bottom ? from : to;
-			}
-			for (int i = from; i < to; i++) {
-				if (!plain) {
-					c->cost += COST_SOURCE;
-					if (!step(c, &r)) {
-						continue;
-					}
+			for (int i = r.empty ? width : skipped; i < width; i++) {
+				c->cost += COST_SOURCE;
+				if (upright ? stripMisses(&m, &strip) : !step(c, &r)) {
+					strip.column++;
+					continue;
 				}
 				uint32_t v;
 				if (framed) {
@@ -506,9 +569,11 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 					v = bits(t, &(struct Source) { (source << 3) + (uint32_t) (i * depth) }, depth);
 				}
 				struct Pixel const p = known(t, &m, &memory, v, depth);
-				if (plain) {
-					if (!p.clear) {
-						span(t, &m, p, left + i, left + i + 1, y);
+				if (upright) {
+					if (p.clear) {
+						strip.column++;
+					} else {
+						fillStrip(t, &m, &strip, p, 1);
 					}
 				} else if (!p.clear && !draw(t, &m, &r, p)) {
 					goto done;
