@@ -159,7 +159,7 @@ static struct Mixer mixer(struct Tdo* t) {
 	}
 	uint32_t const cobs = r[REG_CONTROL / 4];
 	unsigned const top = cobs >> 30, low = cobs >> 28 & 3;
-	m.straight = c->pre0 & 0x10 && depths[c->pre0 & 7] == 16 && !(c->flags & (CCB_XOR | CCB_AV_IS_CONTROL)) &&
+	m.straight = c->pre0 & 0x10 && depths[c->pre0 & 7] == 16 &&
 		(m.half[0] & 0xFFFF) == 0x1F00 && (m.half[1] & 0xFFFF) == 0x1F00 && top != 3 && low != 3;
 	m.keep = (uint16_t) ((top ? 0xFFFF : 0x7FFF) & (low ? 0xFFFF : 0xFFFE));
 	m.set = (uint16_t) ((top == 1 ? 0x8000 : 0) | (low == 1));
@@ -175,7 +175,8 @@ static uint16_t mix(struct Tdo* t, const struct Mixer* m, struct Pixel p, uint32
 	uint32_t const control = m->half[p.color >> 15];
 	uint32_t const cobs = t->madam.regs[REG_CONTROL / 4];
 	uint32_t out = p.color, position = p.position;
-	if ((control & 0xFFFF) != 0x1F00 || flags & (CCB_XOR | CCB_AV_IS_CONTROL)) {
+	// (0x1F00: times eight, a divide by eight and nothing added, which is the colour itself whatever the flags are)
+	if ((control & 0xFFFF) != 0x1F00) {
 		if (m->reads[p.color >> 15] && cobs & CONTROL_POSITION_THERE) {
 			position = there & 0x8001;
 		}
