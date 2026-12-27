@@ -11,8 +11,8 @@
 //   -a SOUND    the sound: 44,100 Hz, 16-bit stereo, with no header
 //   -N FILE     the battery's memory: read before the run if it is there, and written after it
 //   -D FIELD,DISC   opens the tray at this field, and closes it with this disc 120 fields later
-//   -P KIND,X,Y a mouse, gun or stick before the pad: the mouse moves so much a field, the gun points there (0 to 65535),
-//               the stick is held there (0 to 1023). Its buttons are the upper 16 bits of -b's
+//   -P KIND,X,Y[,FROM,TO]   a mouse, gun or stick before the pad: the mouse moves so much a field (in these fields alone),
+//               the gun points there (0 to 65535), the stick is held there (0 to 1023). Its buttons are the upper 16 bits of -b's
 //   -J          with the recompiler
 //   -H          a hash of everything a state has, after each field
 //   -t          hashes the memory too at the end, and checks that a state halfway replays the same
@@ -30,6 +30,7 @@
 
 static struct Tdo t;
 static struct TdoDevice devices[3];  // before the pad
+static int moving[3][2];             // the fields a mouse moves in
 static int deviceCount;
 static bool panel;            // an arcade panel in the pad's place
 
@@ -113,11 +114,14 @@ int main(int argc, char** argv) {
 		case 'P': {
 			char kind = 0;
 			struct TdoDevice d = { 0 };
-			sscanf(optarg, "%c%*[a-z],%d,%d", &kind, &d.x, &d.y);
+			int from = 0, to = 1 << 30;
+			sscanf(optarg, "%c%*[a-z],%d,%d,%d,%d", &kind, &d.x, &d.y, &from, &to);
 			d.kind = kind == 'm' ? TDO_MOUSE : kind == 'g' ? TDO_GUN : TDO_STICK;
 			if (kind == 'p') {
 				panel = true;
 			} else if (deviceCount < 3) {
+				moving[deviceCount][0] = from;
+				moving[deviceCount][1] = to;
 				devices[deviceCount++] = d;
 			}
 			break;
@@ -176,8 +180,10 @@ int main(int argc, char** argv) {
 				bool const moves = devices[k].kind == TDO_MOUSE;
 				d->kind = devices[k].kind;
 				d->buttons = deviceCount == 1 ? held >> 16 : k < 2 ? held >> (16 + 8 * k) & 0xFF : 0;
-				d->x = moves ? d->x + devices[k].x : devices[k].x;
-				d->y = moves ? d->y + devices[k].y : devices[k].y;
+				if (!moves || (i >= moving[k][0] && i < moving[k][1])) {
+					d->x = moves ? d->x + devices[k].x : devices[k].x;
+					d->y = moves ? d->y + devices[k].y : devices[k].y;
+				}
 				d->z = 512;
 			}
 			tdoRunField(&t);
