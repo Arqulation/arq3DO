@@ -278,6 +278,8 @@ void clioWrite(struct Tdo* t, uint32_t offset, uint32_t value) {
 		c->cstat &= value & (CSTAT_POWER | CSTAT_WATCHDOG | CSTAT_DISC_CHECK);
 		if (value & CSTAT_RESTART) {
 			c->cstat |= value & CSTAT_DISC_DONE ? CSTAT_DISC_CHECK : 0;
+			// ADBIO's lines are let go: the ROM goes on in its own addresses at once, even when the second ROM was picked
+			c->adbio = 0;
 			t->reset = true;
 		}
 		return;
