@@ -258,7 +258,9 @@ static inline void span(struct Tdo* t, const struct Mixer* m, struct Pixel p, in
 		}
 		uint32_t* const word = tdoRam(t, m->writeBase + (uint32_t) ((y >> 1) * m->writePitch + x) * 4);
 		*word = (*word & 0xFFFF0000u >> half) | out << half;
-		t->cels.cost += COST_WRITE + (reads ? COST_READ : 0);
+	}
+	if (left < right) {
+		t->cels.cost += (right - left) * (COST_WRITE + (reads ? COST_READ : 0));
 	}
 }
 
@@ -267,6 +269,14 @@ static inline void span(struct Tdo* t, const struct Mixer* m, struct Pixel p, in
 static int whole(int64_t v) {
 	v >>= 16;
 	return v < -0x8000 ? -0x8000 : v > 0x7FFF ? 0x7FFF : (int) v;
+}
+
+// The whole pixel so many steps (12.20) from a place (16.16). Up to column near 32 bits hold the sum in 12.20.
+static inline int place(int64_t at, int64_t step, int column, int near) {
+	if (column <= near) {
+		return (int32_t) (((uint32_t) at << 4) + (uint32_t) step * (uint32_t) column) >> 20;
+	}
+	return whole(at + (step * column >> 4));
 }
 
 enum Facing { NOTHING, DRAWN, WRONG_WAY };
@@ -411,26 +421,57 @@ struct Row {
 	int64_t x, y;                 // where the row starts, 16.16
 	int64_t hdx, hdy;             // from one pixel to the next, 12.20, on this row's top edge
 	int64_t hdxNext, hdyNext;     // and on its bottom edge
-	int64_t atX, atY, lowX, lowY; // how far along both edges the next pixel starts, 12.20
+	int32_t at[4], by[4];         // where the next pixel starts, 12.20, and its step: x and y on the top edge and on the bottom one
 	int cornerX[4], cornerY[4];   // a pixel's corners as whole pixels, clockwise from the top left
 	bool empty;                   // none of its pixels covers anything
 	bool first;                   // no pixel of the cel has been drawn yet
 	int skip;                     // so many of its first pixels aren't there
 	int column;                   // the next pixel
+	int near;                     // up to this column 32 bits hold those
 	int from, to;                 // no pixel before from, nor to or any after it, can be on the screen
 };
+
+static inline void rightCorners(struct Row* r) {
+	r->cornerX[1] = r->at[0] >> 20;
+	r->cornerY[1] = r->at[1] >> 20;
+	r->cornerX[2] = r->at[2] >> 20;
+	r->cornerY[2] = r->at[3] >> 20;
+}
 
 // Goes along the row by so many pixels, to where the right corners of the last one are
 static inline void along(const struct TdoCels* c, struct Row* r, int count) {
 	r->column += count;
-	r->atX += r->hdx * count;
-	r->atY += r->hdy * count;
-	r->lowX += r->hdxNext * count;
-	r->lowY += r->hdyNext * count;
-	r->cornerX[1] = whole(r->x + (r->atX >> 4));
-	r->cornerY[1] = whole(r->y + (r->atY >> 4));
-	r->cornerX[2] = whole(r->x + c->vdx + (r->lowX >> 4));
-	r->cornerY[2] = whole(r->y + c->vdy + (r->lowY >> 4));
+	if (r->column <= r->near) {
+		for (int i = 0; i < 4; i++) {
+			r->at[i] = (int32_t) ((uint32_t) r->at[i] + (uint32_t) r->by[i] * (uint32_t) count);
+		}
+		rightCorners(r);
+		return;
+	}
+	r->cornerX[1] = place(r->x, r->hdx, r->column, -1);
+	r->cornerY[1] = place(r->y, r->hdy, r->column, -1);
+	r->cornerX[2] = place(r->x + c->vdx, r->hdxNext, r->column, -1);
+	r->cornerY[2] = place(r->y + c->vdy, r->hdyNext, r->column, -1);
+}
+
+// Sets out at the row's start. likely: a column that few rows go past
+static void setOut(const struct TdoCels* c, struct Row* r, int likely) {
+	int64_t const at[4] = { r->x * 16, r->y * 16, (r->x + c->vdx) * 16, (r->y + c->vdy) * 16 };
+	int64_t const by[4] = { r->hdx, r->hdy, r->hdxNext, r->hdyNext };
+	r->near = likely;
+	for (int i = 0; i < 4; i++) {
+		int64_t const end = at[i] + by[i] * likely;
+		r->at[i] = (int32_t) at[i];
+		r->by[i] = (int32_t) by[i];
+		if (at[i] != r->at[i] || by[i] != r->by[i]) {
+			r->near = -1;
+		} else if (end != (int32_t) end) {
+			// (It leaves the 2048 pixels on either side of the screen's corner)
+			uint32_t const room = by[i] > 0 ? (uint32_t) INT32_MAX - (uint32_t) r->at[i] : (uint32_t) r->at[i] + 0x80000000u;
+			int const most = (int) (room / (by[i] > 0 ? (uint32_t) r->by[i] : 0u - (uint32_t) r->by[i]));
+			r->near = most < r->near ? most : r->near;
+		}
+	}
 }
 
 // The next pixel's corners: its left ones are the last one's right ones. False if those are the same, so that it
@@ -442,7 +483,15 @@ static inline bool step(const struct TdoCels* c, struct Row* r) {
 	y[0] = y[1];
 	x[3] = x[2];
 	y[3] = y[2];
-	along(c, r, 1);
+	if (r->column < r->near) {
+		r->column++;
+		for (int i = 0; i < 4; i++) {
+			r->at[i] += r->by[i];
+		}
+		rightCorners(r);
+	} else {
+		along(c, r, 1);
+	}
 	return ((x[0] ^ x[1]) | (y[0] ^ y[1]) | (x[2] ^ x[3]) | (y[2] ^ y[3])) != 0;
 }
 
@@ -452,14 +501,15 @@ static void startRow(const struct TdoCels* c, struct Row* r, int width) {
 	r->hdxNext = r->hdx + c->hddx;
 	r->hdyNext = r->hdy + c->hddy;
 	r->skip = c->pre0 >> 24 & 15;
-	r->atX = r->atY = r->lowX = r->lowY = 0;
+	r->column = 0;
+	r->near = -1;
 	along(c, r, width);
 	x[0] = x[1];
 	y[0] = y[1];
 	x[3] = x[2];
 	y[3] = y[2];
-	r->atX = r->atY = r->lowX = r->lowY = 0;
 	r->column = 0;
+	setOut(c, r, width > 512 ? 512 : width);
 	along(c, r, 0);
 	// If its ends are in one column or on one line, so is all between them
 	r->empty = (x[0] == x[1] && x[1] == x[2] && x[2] == x[3]) || (y[0] == y[1] && y[1] == y[2] && y[2] == y[3]);
@@ -545,6 +595,7 @@ struct Strip {
 	int64_t at, step;             // where the row starts, and from one pixel to the next
 	int top, bottom;              // the lines (or columns) it covers, but not bottom itself
 	int column;                   // the next pixel
+	int near;                     // up to this column 32 bits hold the sums: see place
 	bool sideways;
 	// Slanted: one column of the screen, whose pixels are higher on one side than on the other. The right side's
 	// place and step are at and step, the left's are these
@@ -553,9 +604,9 @@ struct Strip {
 };
 
 static inline int stripEdge(const struct Strip* s, int column) {
-	int const edge = whole(s->at + (s->step * column >> 4));
+	int const edge = place(s->at, s->step, column, s->near);
 	// An edge that falls to the left reaches the column only on the line below the one it starts on: see crossings
-	return s->slanted ? edge + (edge < whole(s->leftAt + (s->leftStep * column >> 4))) : edge;
+	return s->slanted ? edge + (edge < place(s->leftAt, s->leftStep, column, s->near)) : edge;
 }
 
 // Whether the next pixel is off the screen or covers nothing
@@ -608,8 +659,8 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 	for (int line = 0; line < lines; line++) {
 		// (A packed row can have more pixels than any screen has: 1024 words of packets)
 		startRow(c, &r, packed ? 1 << 18 : width);
-		c->cost += COST_ROW;
-		struct Strip strip = { .at = r.x, .step = r.hdx, .top = r.cornerY[1], .bottom = r.cornerY[2] };
+		uint32_t spent = COST_ROW;    // on this row, but for what it draws
+		struct Strip strip = { .at = r.x, .step = r.hdx, .top = r.cornerY[1], .bottom = r.cornerY[2], .near = r.near };
 		int const beside = r.cornerX[2] - r.cornerX[1];
 		// (While the first pixel's face may still end the cel, the general way looks at it)
 		bool const slanted = !upright && !sideways && !r.hdx && !r.hdxNext && r.hdy && r.hdyNext && (r.hdy < 0) == (r.hdyNext < 0) &&
@@ -619,7 +670,7 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 		if (sideways || slanted) {
 			bool const right = beside > 0;
 			strip = (struct Strip) { .at = r.y, .step = r.hdy, .top = r.cornerX[right ? 1 : 2], .bottom = r.cornerX[right ? 2 : 1],
-				.sideways = true };
+				.near = r.near, .sideways = true };
 			if (slanted) {
 				int64_t const other = r.y + c->vdy;
 				strip.slanted = true;
@@ -650,7 +701,7 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 					p = known(t, &m, &memory, bits(t, &s, depth), depth);
 				}
 				if (kind != 1 && (p.clear || r.empty)) {
-					c->cost += COST_SOURCE * count;
+					spent += COST_SOURCE * count;
 					int const skipped = r.skip < count ? r.skip : count;
 					r.skip -= skipped;
 					strip.column += count - skipped;
@@ -660,7 +711,7 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 					continue;
 				}
 				if (strips) {
-					c->cost += COST_SOURCE * count;
+					spent += COST_SOURCE * count;
 					int const skipped = r.skip < count ? r.skip : count;
 					r.skip -= skipped;
 					s.at += kind == 1 ? (uint32_t) (skipped * depth) : 0;
@@ -686,7 +737,7 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 				for (; count; count--) {
 					int const off = r.skip || r.empty ? 0 : offScreen(&r, count);
 					if (off) {
-						c->cost += COST_SOURCE * off;
+						spent += COST_SOURCE * off;
 						s.at += kind == 1 ? (uint32_t) (off * depth) : 0;
 						along(c, &r, off);
 						count -= off;
@@ -694,7 +745,7 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 							break;
 						}
 					}
-					c->cost += COST_SOURCE;
+					spent += COST_SOURCE;
 					uint32_t const at = s.at;
 					s.at += kind == 1 ? depth : 0;
 					if (r.skip) {
@@ -708,6 +759,7 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 						p = known(t, &m, &memory, bits(t, &(struct Source) { at }, depth), depth);
 					}
 					if (!p.clear && !draw(t, &m, &r, p)) {
+						c->cost += spent;
 						goto done;
 					}
 				}
@@ -715,18 +767,18 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 			source = next;
 		} else {
 			int const skipped = r.skip < width ? r.skip : width;
-			c->cost += COST_SOURCE * (r.empty ? width : skipped);
+			spent += COST_SOURCE * (r.empty ? width : skipped);
 			for (int i = r.empty ? width : skipped; i < width; i++) {
 				int const off = strips ? 0 : offScreen(&r, width - i);
 				if (off) {
-					c->cost += COST_SOURCE * off;
+					spent += COST_SOURCE * off;
 					along(c, &r, off);
 					i += off;
 					if (i == width) {
 						break;
 					}
 				}
-				c->cost += COST_SOURCE;
+				spent += COST_SOURCE;
 				if (strips ? stripMisses(&m, &strip) : !step(c, &r)) {
 					strip.column++;
 					continue;
@@ -745,11 +797,13 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 						fillStrip(t, &m, &strip, p, 1);
 					}
 				} else if (!p.clear && !draw(t, &m, &r, p)) {
+					c->cost += spent;
 					goto done;
 				}
 			}
 			source += !framed || line & 1 ? words * 4 : 0;
 		}
+		c->cost += spent;
 		r.x += c->vdx;
 		r.y += c->vdy;
 		r.hdx = r.hdxNext;
