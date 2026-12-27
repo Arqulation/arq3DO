@@ -8,7 +8,7 @@
 // CD audio is only more sectors: the console's own player reads them with their subcode and plays them through the
 // DSP.
 //
-// TODO: the drive playing a disc by itself (0x0E, 0x0F), and seek times.
+// TODO: the drive playing a disc by itself (0x0E, 0x0F), and the time a change of speed takes.
 
 #include "tdo.h"
 #include "disc.h"
@@ -75,6 +75,29 @@ static bool needDisc(struct Tdo* t) {
 
 static int64_t sectorTime(const struct Tdo* t) { return TDO_CLOCK / 75 / t->drive.speed; }
 
+static int64_t root(int64_t v) {
+	int64_t r = 0;
+	for (int64_t bit = (int64_t) 1 << 30; bit; bit >>= 1) {
+		r += (r + bit) * (r + bit) <= v ? bit : 0;
+	}
+	return r;
+}
+
+// How far out a sector is, in micrometres from the disc's middle: the spiral goes from 25 mm to 58 mm in 74 minutes
+static int64_t radius(int32_t lba) { return root(25000LL * 25000 + (lba > 0 ? lba : 0) * 8225LL); }
+
+// How long until the head has a sector under it, from the one it would read next. A little ahead is only waited for;
+// anything else is a seek: 100 ms for the shortest, 320 for a third of the way across and 480 for all of it, the wait
+// for the disc to come round included. (320 is the average the drive is said to have; no real one's was measured)
+static int64_t seekTime(const struct Tdo* t, int32_t from, int32_t to) {
+	enum { WAITED_FOR = 16, STROKE = 33000 };
+	if (to >= from && to - from <= WAITED_FOR) {
+		return (to - from) * sectorTime(t);
+	}
+	int64_t const out = radius(to) - radius(from), far = out < 0 ? -out : out;
+	return TDO_CLOCK / 10 + TDO_CLOCK / 100 * 38 * root((far < STROKE ? far : STROKE) * STROKE) / STROKE;
+}
+
 // Fills in the answer after its first byte, the command; returns its length without the flags at the end
 static int answer(struct Tdo* t, uint8_t* out) {
 	struct TdoDrive* const d = &t->drive;
@@ -107,11 +130,12 @@ static int answer(struct Tdo* t, uint8_t* out) {
 	case 0x10:
 		if (needDisc(t)) {
 			// By minute, second and frame, or by sector
+			int32_t const from = d->lba;
 			d->lba = in[4] & 1 ? in[1] << 16 | in[2] << 8 | in[3] : AMSF_to_LBA(in[1], in[2], in[3]);
 			d->sectors = in[5] << 8 | in[6];
 			d->dataLength = d->dataRead = 0;
 			d->flags |= FLAG_SPINNING;
-			d->sectorAt = d->sectors ? t->cpu.time + ANSWER_TIME + sectorTime(t) : TDO_NEVER;
+			d->sectorAt = d->sectors ? t->cpu.time + ANSWER_TIME + seekTime(t, from, d->lba) + sectorTime(t) : TDO_NEVER;
 		}
 		return 0;
 	case 0x80:

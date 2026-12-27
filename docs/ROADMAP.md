@@ -47,6 +47,8 @@ Each of these is a guess in the code, marked there, until a test settles it.
 - What a result of black is written as when the control block doesn't ask for black (now the lowest bit of red).
 - The watchdog running out by itself, after about four seconds without a write to it: only the forced one is there.
 - What the drive answers when asked where it is (command 0x87).
+- How long the drive takes to seek: 100 ms for the shortest, 320 for a third of the way across (the average it is
+  said to have) and 480 for all of it. Not measured on a real drive, and a change of speed takes no time yet.
 - The shape of CLIO's random numbers.
 - The first word that the player bus brings in.
 - How bright the picture must be for a gun to see the beam: it always sees it, unless it points past the picture.
