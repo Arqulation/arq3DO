@@ -82,6 +82,7 @@ static char imagePath[4096];  // the one loaded, maybe a list
 static int listed;            // discs it names
 static char added[16][4096];  // and those the frontend adds
 static int discs, discIndex;
+static unsigned initialIndex; // the disc the frontend left off with
 static bool trayOpen;
 
 static void closeDisc(void) {
@@ -136,6 +137,32 @@ static bool addImage(void) {
 	return true;
 }
 
+static bool setInitialImage(unsigned index, const char* path) {
+	(void) path;
+	initialIndex = index;
+	return true;
+}
+
+static const char* pathOf(unsigned index) {
+	return index >= (unsigned) discs ? "" : index < (unsigned) listed ? imagePath : added[index - (unsigned) listed];
+}
+
+static bool getImagePath(unsigned index, char* path, size_t length) {
+	snprintf(path, length, "%s", pathOf(index));
+	return path[0] != 0;
+}
+
+static bool getImageLabel(unsigned index, char* label, size_t length) {
+	const char* const path = pathOf(index);
+	const char* const name = strrchr(path, '/');
+	if (index < (unsigned) listed && listed > 1) {
+		snprintf(label, length, "Disc %u", index + 1);
+	} else {
+		snprintf(label, length, "%s", name ? name + 1 : path);
+	}
+	return path[0] != 0;
+}
+
 static bool firstDisc(const char* path) {
 	discs = listed = discIndex = 0;
 	trayOpen = false;
@@ -145,7 +172,8 @@ static bool firstDisc(const char* path) {
 	snprintf(imagePath, sizeof(imagePath), "%s", path);
 	int const count = discCount(path);
 	discs = listed = count > 0 ? count : 1;
-	tdo.disc = discOpenIndex(path, 0);
+	discIndex = initialIndex < (unsigned) discs ? (int) initialIndex : 0;
+	tdo.disc = discOpenIndex(path, discIndex);
 	return tdo.disc != NULL;
 }
 
@@ -158,10 +186,14 @@ void retro_set_environment(retro_environment_t cb) {
 	arqVfsSetup(cb);
 	optionsGive(cb, &options);
 	controlsEnvironment(cb);
-	static struct retro_disk_control_callback discControl = {
+	static struct retro_disk_control_ext_callback discControl = {
 		setEject, getEject, getImageIndex, setImageIndex, getImages, replaceImage, addImage,
+		setInitialImage, getImagePath, getImageLabel,
 	};
-	cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE, &discControl);
+	// (An older frontend takes the first seven alone)
+	if (!cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_EXT_INTERFACE, &discControl)) {
+		cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE, &discControl);
+	}
 	struct retro_log_callback log;
 	logger = cb(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log) ? log.log : NULL;
 }
