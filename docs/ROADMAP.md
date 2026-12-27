@@ -14,8 +14,9 @@ and isn't planned.
    played with scripted presses, a fighting game, a polygon shooter and a first-person shooter.
 3. **Sound, controllers, saves.** (started: src/tdo/dsp.c has the DSP and its DMA channels; the console's own player
    plays audio CDs; a disc can be changed while it runs, which resets the console as the ROMs ask for; the battery's
-   memory is the frontend's save file, and a game was carried on from its save; one to eight control pads) To do: a game
-   on more than one disc carried on with its second, the drive's commands for playing a disc by itself.
+   memory is the frontend's save file, and a game was carried on from its save; one to eight control pads) Left for
+   when something needs them: a game on more than one disc carried on with its second (none was at hand), and the drive's
+   commands for playing a disc by itself, which none of the 34 discs tried nor the console's own player sends.
 4. **Timing.** What each access costs, the bus shared between the ARM, cels, display and DMA; aborts for memory
    a program may not touch; interpolation in AMY. Then the whole library: all 34 discs
    tried start, and nearly all reach a menu or play within a minute or so of scripted presses.
@@ -31,6 +32,9 @@ and isn't planned.
    trackballs, which are mice, and a panel, a device of three bytes (number C0) with both players' coins and starts. The
    board's ROM is half a console's, and is taken to be there twice. To do: a home game with the mouse or the flight stick,
    a gun on a PAL console.
+
+7. **The app of its own.** It builds for 64-bit ARM and x86-64, runs home and arcade discs at the right speed and writes
+   the battery's memory to its save file. Not looked at yet: its menus on a screen, 32-bit ARM, Android, and packages.
 
 ## Not known yet
 
