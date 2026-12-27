@@ -4,6 +4,7 @@
 
 #include "controls.h"
 #include "options.h"
+#include "stickdpad.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -56,6 +57,7 @@ static int mouseScale = 100;  // percent
 static int mouseRest[TDO_PORTS][2];
 static enum { AIM_GUN, AIM_TOUCH, AIM_STICK } aim;
 static bool crosshair = true;
+static bool stickDpad = true; // a pad's directions, from the left stick too
 static int aimAt[TDO_PORTS][2];
 
 void controlsEnvironment(retro_environment_t cb) {
@@ -105,6 +107,9 @@ void controlsDescribe(retro_environment_t cb) {
 		} else if (deviceIn(port) == DEVICE_GUN && aim == AIM_STICK) {
 			d[count++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Aim X" };
 			d[count++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Aim Y" };
+		} else if (deviceIn(port) == RETRO_DEVICE_JOYPAD && stickDpad) {
+			d[count++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Left / Right" };
+			d[count++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Up / Down" };
 		} else if (cabinet == TDO_CABINET_BALLS) {
 			d[count++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Trackball X" };
 			d[count++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Trackball Y" };
@@ -128,6 +133,8 @@ void controlsOptions(retro_environment_t cb) {
 	aim = v && !strcmp(v, "Touchscreen") ? AIM_TOUCH : v && !strcmp(v, "Left Stick") ? AIM_STICK : AIM_GUN;
 	const char* const c = optionValue(cb, "arq_3do_crosshair");
 	crosshair = !c || strcmp(c, "Off");
+	const char* const s = optionValue(cb, "arq_3do_left_stick_dpad");
+	stickDpad = !s || strcmp(s, "Off");
 	controlsDescribe(cb);
 }
 
@@ -229,8 +236,9 @@ void controlsRead(struct Tdo* t, retro_input_state_t state) {
 			*d = (struct TdoDevice) { .kind = kind };
 		}
 		d->buttons = 0;
+		unsigned const stick = kind == TDO_PAD && stickDpad ? stickDpadHeld(state, port) : 0;
 		for (const struct Button* b = buttonsOf(port); b->name; b++) {
-			d->buttons |= state(port, RETRO_DEVICE_JOYPAD, 0, b->id) ? b->button : 0;
+			d->buttons |= state(port, RETRO_DEVICE_JOYPAD, 0, b->id) || stick >> b->id & 1 ? b->button : 0;
 		}
 		if (cabinet == TDO_CABINET_BALLS) {
 			panel |= d->buttons;

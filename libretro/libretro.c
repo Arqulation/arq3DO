@@ -42,6 +42,8 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"How many are plugged in, each into the one before it. Some games are for more than two.",
 		NULL, "input", { { "1", NULL }, { "2", NULL }, { "3", NULL }, { "4", NULL }, { "5", NULL }, { "6", NULL }, { "7", NULL }, { "8", NULL },
 			{ NULL, NULL } }, "2" },
+	{ "arq_3do_left_stick_dpad", "Left Stick as D-Pad", NULL, "The left stick presses the D-pad too. Off: the game ignores the left stick.",
+		NULL, "input", { { "On", NULL }, { "Off", NULL }, { NULL, NULL } }, "On" },
 	{ "arq_3do_deadzone", "Analog Deadzone", NULL, "How far a stick moves before it counts, for the flight stick and aiming a gun.",
 		NULL, "input", { { "0%", NULL }, { "5%", NULL }, { "10%", NULL }, { "15%", NULL }, { "20%", NULL }, { "25%", NULL }, { "30%", NULL },
 			{ NULL, NULL } }, "15%" },

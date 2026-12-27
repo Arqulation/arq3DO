@@ -14,6 +14,9 @@ The arcade games of American Laser Games' 3DO board need the board's own ROM, `s
 others. Select is the coin slot, L3 the service button; the guns are aimed as the Gun Input option says, and a trackball
 turns with the left stick, the directions or a mouse.
 
+The left stick presses the pad's directions too, unless Left Stick as D-Pad is off. With a flight stick, or a gun aimed
+by the stick, it does that work instead.
+
 Discs: `.chd`, `.cue`, `.iso`, `.m3u`, or a `.zip` or `.7z` with one inside.
 
 ## Building
