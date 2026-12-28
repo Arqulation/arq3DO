@@ -37,7 +37,8 @@ and isn't planned.
    but the one game tried there reckons with NTSC's lines, so its shots land about 70 lines too low.
 
 7. **The app of its own.** It builds for 64-bit ARM and x86-64, runs home and arcade discs at the right speed and writes
-   the battery's memory to its save file. Not looked at yet: its menus on a screen, 32-bit ARM, Android, and packages.
+   the battery's memory to its save file. Its menus are right, with and without
+   a game, as drawn without a screen. Not looked at yet: the same on a device's own screen, 32-bit ARM, Android, and packages.
 
 ## Not known yet
 
