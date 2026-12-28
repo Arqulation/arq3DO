@@ -141,6 +141,11 @@ static int pitch(uint32_t code) {
 	return first[code & 15] + second[code >> 4 & 15];
 }
 
+// Times two, four or eight, divided by the same and nothing added: the colour itself, whatever the flags are
+static inline bool leavesAlone(uint32_t control) {
+	return !(control & 0xE0C1) && (control >> 10 & 7) + 1 == 1u << (control >> 8 & 3) && control >> 8 & 3;
+}
+
 static struct Mixer mixer(struct Tdo* t) {
 	const uint32_t* const r = t->madam.regs;
 	struct TdoCels const* const c = &t->cels;
@@ -160,7 +165,7 @@ static struct Mixer mixer(struct Tdo* t) {
 	uint32_t const cobs = r[REG_CONTROL / 4];
 	unsigned const top = cobs >> 30, low = cobs >> 28 & 3;
 	m.straight = c->pre0 & 0x10 && depths[c->pre0 & 7] == 16 &&
-		(m.half[0] & 0xFFFF) == 0x1F00 && (m.half[1] & 0xFFFF) == 0x1F00 && top != 3 && low != 3;
+		leavesAlone(m.half[0]) && leavesAlone(m.half[1]) && top != 3 && low != 3;
 	m.keep = (uint16_t) ((top ? 0xFFFF : 0x7FFF) & (low ? 0xFFFF : 0xFFFE));
 	m.set = (uint16_t) ((top == 1 ? 0x8000 : 0) | (low == 1));
 	m.blue = (c->flags & CCB_PACKED ? cobs >> 20 : c->pre1 >> 12) & 3;
@@ -175,8 +180,7 @@ static uint16_t mix(struct Tdo* t, const struct Mixer* m, struct Pixel p, uint32
 	uint32_t const control = m->half[p.color >> 15];
 	uint32_t const cobs = t->madam.regs[REG_CONTROL / 4];
 	uint32_t out = p.color, position = p.position;
-	// (0x1F00: times eight, a divide by eight and nothing added, which is the colour itself whatever the flags are)
-	if ((control & 0xFFFF) != 0x1F00) {
+	if (!leavesAlone(control)) {
 		if (m->reads[p.color >> 15] && cobs & CONTROL_POSITION_THERE) {
 			position = there & 0x8001;
 		}
@@ -597,6 +601,7 @@ struct Strip {
 	int column;                   // the next pixel
 	int near;                     // up to this column 32 bits hold the sums: see place
 	bool sideways;
+	bool own;                     // upright, one line high and a column to each pixel (but for those past near)
 	// Slanted: one column of the screen, whose pixels are higher on one side than on the other. The right side's
 	// place and step are at and step, the left's are these
 	bool slanted;
@@ -631,6 +636,45 @@ static inline void fillStrip(struct Tdo* t, const struct Mixer* m, struct Strip*
 	for (int y = s->top; y < s->bottom; y++) {
 		span(t, m, p, one, other, y);
 	}
+}
+
+// Pixels of a cel in its own size, each on one of the screen's: from column x of line y on. Their source is at so many
+// bits, or a word for each if it is laid out as a frame buffer (and then half says which of a word's two lines)
+static void copyRow(struct Tdo* t, const struct Mixer* m, struct Known* k, uint32_t source, bool framed, int half, int depth,
+		int x, int y, int count) {
+	int const from = x < 0 ? -x : 0, to = count < m->right + 1 - x ? count : m->right + 1 - x;
+	if (from >= to || y < 0 || y > m->bottom) {
+		return;
+	}
+	unsigned const lower = y & 1 ? 0 : 16;
+	uint32_t const there = m->readBase + (uint32_t) ((y >> 1) * m->readPitch + x) * 4;
+	uint32_t const here = m->writeBase + (uint32_t) ((y >> 1) * m->writePitch + x) * 4;
+	uint32_t const keep = 0xFFFF0000u >> lower;
+	int drawn = 0, mixed = 0;
+	for (int i = from; i < to; i++) {
+		uint32_t v;
+		if (framed) {
+			v = load(t, source + (uint32_t) i * 4) >> half & 0xFFFF;
+		} else if (depth == 16) {
+			uint32_t const at = source + (uint32_t) i * 16;
+			v = at & 15 ? bits(t, &(struct Source) { at }, 16) : load(t, at >> 3) >> (~at & 16) & 0xFFFF;
+		} else {
+			v = bits(t, &(struct Source) { source + (uint32_t) (i * depth) }, depth);
+		}
+		struct Pixel const p = known(t, m, k, v, depth);
+		if (p.clear) {
+			continue;
+		}
+		uint32_t out = p.mixed;
+		if (m->reads[p.color >> 15]) {
+			out = mix(t, m, p, load(t, there + (uint32_t) i * 4) >> lower & 0xFFFF);
+			mixed++;
+		}
+		drawn++;
+		uint32_t* const word = tdoRam(t, here + (uint32_t) i * 4);
+		*word = (*word & keep) | out << lower;
+	}
+	t->cels.cost += drawn * COST_WRITE + mixed * COST_READ;
 }
 
 static void drawCel(struct Tdo* t, uint32_t source) {
@@ -683,6 +727,7 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 			strip.top = strip.top < 0 ? 0 : strip.top;
 			strip.bottom = strip.bottom > last ? last + 1 : strip.bottom;
 			r.empty |= strip.top >= strip.bottom;
+			strip.own = upright && c->hdx == 1 << 20 && strip.bottom - strip.top == 1 && r.near >= (packed ? 512 : width);
 		} else if (!r.empty) {
 			clipRow(c, &m, &r, packed ? 1 << 18 : width);
 		}
@@ -718,6 +763,12 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 					count -= skipped;
 					if (kind == 3 && ((strip.bottom - strip.top == 1 && (upright || r.hdy > 0)) || !m.reads[p.color >> 15])) {
 						fillStrip(t, &m, &strip, p, count);
+						continue;
+					}
+					if (kind == 1 && strip.own && !r.empty && strip.column + count <= strip.near) {
+						copyRow(t, &m, &memory, s.at, false, 0, depth, stripEdge(&strip, strip.column), strip.top, count);
+						s.at += (uint32_t) (count * depth);
+						strip.column += count;
 						continue;
 					}
 					for (; count; count--) {
@@ -767,8 +818,13 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 			source = next;
 		} else {
 			int const skipped = r.skip < width ? r.skip : width;
-			spent += COST_SOURCE * (r.empty ? width : skipped);
-			for (int i = r.empty ? width : skipped; i < width; i++) {
+			bool const atOnce = r.empty || strip.own;
+			spent += COST_SOURCE * (atOnce ? width : skipped);
+			if (strip.own && !r.empty) {
+				uint32_t const at = framed ? source + (uint32_t) skipped * 4 : (source << 3) + (uint32_t) (skipped * depth);
+				copyRow(t, &m, &memory, at, framed, line & 1 ? 0 : 16, depth, stripEdge(&strip, 0), strip.top, width - skipped);
+			}
+			for (int i = atOnce ? width : skipped; i < width; i++) {
 				int const off = strips ? 0 : offScreen(&r, width - i);
 				if (off) {
 					spent += COST_SOURCE * off;
