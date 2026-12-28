@@ -7,6 +7,9 @@
 // helpers compiled code calls. The backend in a64/ emits the code.
 
 #include "jit-internal.h"
+#ifdef TDO_DSP_JIT
+#include "dsp-jit.h"
+#endif
 
 #include <stdio.h>
 #include <sys/mman.h>
@@ -1545,6 +1548,9 @@ static void printStats(const struct Jit* jit) {
 }
 
 void jitDeinit(struct Tdo* t) {
+#ifdef TDO_DSP_JIT
+	dspJitDeinit(t);
+#endif
 	struct Jit* jit = t->jit;
 	if (!jit) {
 		return;
@@ -1608,4 +1614,7 @@ void jitInit(struct Tdo* t) {
 	}
 	jitFlush(t);
 	jit->flushes = 0;
+#ifdef TDO_DSP_JIT
+	dspJitInit(t);
+#endif
 }

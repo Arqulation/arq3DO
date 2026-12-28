@@ -16,7 +16,7 @@
 // - what the output channels' status says (the room left)
 // - that a cleared input channel waits for the program's first look before it fills (worked out from what programs do)
 
-#include "tdo.h"
+#include "dsp-jit.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -31,15 +31,10 @@ enum {
 	AT_NOISE = 0xEA,
 	AT_SEMAPHORE_STATUS = 0xEC,
 	AT_SEMAPHORE = 0xED,
-	AT_PC = 0xEE,
-	AT_CLOCK = 0xEF,
 	AT_INPUT = 0xF0,
-	AT_AUDLOCK = 0x3EB,
 	AT_SEMAPHORE_ACK = 0x3EC,
 	AT_SEMAPHORE_ANSWER = 0x3ED,
 	AT_INTERRUPT = 0x3EE,
-	AT_CLOCK_RELOAD = 0x3EF,
-	AT_OUTPUT = 0x3F0,
 	AT_LEFT = 0x3FE,
 	AT_RIGHT = 0x3FF,
 };
@@ -49,6 +44,7 @@ enum { SEMA_ARM_WROTE = 8, SEMA_DSP_WROTE = 4, SEMA_DSP_READ = 2, SEMA_ARM_READ 
 void dspReset(struct Tdo* t) {
 	t->dsp.noise = 1;
 	t->dsp.sampleAt = SAMPLE_TICKS;
+	dspForget(t);
 }
 
 // --- The channels
@@ -120,7 +116,7 @@ void dspFlush(struct Tdo* t, uint32_t channels) {
 
 // --- The DSP's own memory
 
-static uint16_t loadOther(struct Tdo* t, unsigned address) {
+uint16_t dspLoadOther(struct Tdo* t, unsigned address) {
 	struct TdoDsp* const d = &t->dsp;
 	address &= 0x3FF;
 	if (address >= 0x300) {
@@ -160,10 +156,10 @@ static inline uint16_t load(struct Tdo* t, unsigned address) {
 	if (address - 0x100 < 0x200) {
 		return t->dsp.mem[address & 0xFF];
 	}
-	return address < AT_INPUT_STATUS ? t->dsp.ei[address] : loadOther(t, address);
+	return address < AT_INPUT_STATUS ? t->dsp.ei[address] : dspLoadOther(t, address);
 }
 
-static void storeOther(struct Tdo* t, unsigned address, uint16_t value) {
+void dspStoreOther(struct Tdo* t, unsigned address, uint16_t value) {
 	struct TdoDsp* const d = &t->dsp;
 	if (address >= 0x300) {
 		d->eo[address & 0xFF] = value;
@@ -197,18 +193,17 @@ static inline void store(struct Tdo* t, unsigned address, uint16_t value) {
 		t->dsp.mem[address & 0xFF] = value;
 		return;
 	}
-	storeOther(t, address, value);
+	dspStoreOther(t, address, value);
 }
 
 // --- Instructions
 
 // The same program runs 44,100 times a second, so each instruction is kept as it was last worked out: which operand
 // goes where, and each one's address as long as the registers stay in their places.
-enum { NOT_YET, ARITHMETIC, MOVE, CONTROL };
 
 // An operand: a number; a word of what the ARM wrote or of the DSP's own memory, which follow each other here; any other
 // address; or an address that is itself looked up
-enum { NUMBER = 0x10000, OTHER = 0x20000, LOOK_UP = 0x40000 };
+enum { LOOK_UP = 0x40000 };
 
 static inline int32_t place(unsigned address) {
 	address &= 0x3FF;
@@ -223,7 +218,7 @@ _Static_assert(offsetof(struct TdoDsp, mem) == offsetof(struct TdoDsp, ei) + 0x2
 
 static inline uint16_t value(struct Tdo* t, int32_t at) {
 	if (at & OTHER) {
-		return loadOther(t, at);
+		return dspLoadOther(t, at);
 	}
 	uint16_t const word = held(&t->dsp)[at & 0x1FF];
 	return at & NUMBER ? (uint16_t) at : word;
@@ -233,7 +228,7 @@ static inline void put(struct Tdo* t, int32_t at, uint16_t v) {
 	if (at & 0x100 && !(at & OTHER)) {
 		held(&t->dsp)[at & 0x1FF] = v;
 	} else {
-		storeOther(t, at & 0x3FF, v);
+		dspStoreOther(t, at & 0x3FF, v);
 	}
 }
 
@@ -253,7 +248,7 @@ struct Operands {
 };
 
 // Reads operands until there are as many as wanted
-static void operands(const struct TdoDsp* d, struct Operands* o, int pc, int wanted) {
+static void operands(const struct TdoDsp* d, const uint16_t base[4], struct Operands* o, int pc, int wanted) {
 	while (o->count < wanted) {
 		uint32_t const word = d->code[(pc + o->words++) & CODE_MASK];
 		int const first = o->count;
@@ -267,7 +262,7 @@ static void operands(const struct TdoDsp* d, struct Operands* o, int pc, int wan
 			int const registers = !(word & 0x8000) ? 3 : word & 0x400 ? 2 : 1;
 			for (int i = registers - 1; i >= 0; i--) {
 				uint32_t const r = word >> i * 5 & 0x1F;
-				int const at = (d->base[r >> 2 & 3] + (r & 3)) & 0x3FF;
+				int const at = (base[r >> 2 & 3] + (r & 3)) & 0x3FF;
 				if ((registers == 2 && (word & (i ? 0x1000 : 0x800))) || (registers == 1 && (word & 0x800))) {
 					o->back = o->count;
 				}
@@ -298,7 +293,7 @@ static void lookUp(struct Tdo* t, struct Operands* o) {
 }
 
 // t: the instruction runs now, so its addresses are looked up. NULL: they are left for then
-static void workOut(struct Tdo* t, const struct TdoDsp* d, struct TdoDspOp* o, int pc) {
+static void workOut(struct Tdo* t, const struct TdoDsp* d, const uint16_t base[4], struct TdoDspOp* o, int pc) {
 	uint32_t const op = d->code[pc];
 	struct Operands all = { .words = 1, .back = -1 };
 	*o = (struct TdoDspOp) { .base = bases(d), .op = (uint16_t) op, .kind = CONTROL, .times = { -1, -1 }, .in = { -1, -1 }, .shift = -1, .to = -1 };
@@ -310,10 +305,10 @@ static void workOut(struct Tdo* t, const struct TdoDsp* d, struct TdoDspOp* o, i
 			wanted = 4;
 		}
 		o->kind = ARITHMETIC;
-		operands(d, &all, pc, wanted + shifted);
+		operands(d, base, &all, pc, wanted + shifted);
 	} else if ((op & 0x7C00) == 0x1800 || (op & 0x7C10) == 0x1000) {
 		o->kind = MOVE;
-		operands(d, &all, pc, 1);
+		operands(d, base, &all, pc, 1);
 	}
 	o->lookUp = all.lookUp;
 	if (t && all.lookUp) {
@@ -321,7 +316,7 @@ static void workOut(struct Tdo* t, const struct TdoDsp* d, struct TdoDspOp* o, i
 	}
 	if (o->kind == MOVE) {
 		o->in[0] = all.at[0];
-		o->to = place(op & 0x800 ? op : d->base[op >> 2 & 3] + (op & 3));
+		o->to = place(op & 0x800 ? op : base[op >> 2 & 3] + (op & 3));
 	} else if (o->kind == ARITHMETIC) {
 		// (One that isn't there is 0)
 		for (int i = all.count; i < 8; i++) {
@@ -342,13 +337,23 @@ static void workOut(struct Tdo* t, const struct TdoDsp* d, struct TdoDspOp* o, i
 	o->next = (pc + all.words) & CODE_MASK;
 }
 
-void dspForget(struct Tdo* t) {
+void dspWorkOut(const struct TdoDsp* d, const uint16_t base[4], struct TdoDspOp* o, int pc) { workOut(NULL, d, base, o, pc); }
+
+void dspForget(struct Tdo* t) { t->dspChanged = true; }
+
+static void forget(struct Tdo* t) {
+	t->dspChanged = false;
 	for (int i = 0; i <= CODE_MASK; i++) {
 		t->dspOps[i].kind = NOT_YET;
 	}
+#ifdef TDO_DSP_JIT
+	dspJitFlush(t);
+#endif
 }
 
 static int32_t extend(uint32_t v) { return (int32_t) (v << 12) >> 12; }
+
+const uint8_t dspShifts[8] = { 0, 1, 2, 3, 4, 5, 8, 16 };
 
 static inline void arithmetic(struct Tdo* t, const struct TdoDspOp* o) {
 	struct TdoDsp* const d = &t->dsp;
@@ -426,17 +431,16 @@ static inline void arithmetic(struct Tdo* t, const struct TdoDspOp* o) {
 	d->exact = !(v & 15);
 
 	// The shifter: 0 to 7 to the left (7: hold it at the largest or smallest instead), 9 to 15 to the right
-	static uint8_t const by[8] = { 0, 1, 2, 3, 4, 5, 8, 16 };
 	if (shift == 8) {
 		shift = value(t, o->shift) & 15;
 	}
 	if (shift & 8) {
-		unsigned const n = by[(16 - shift) & 7];
+		unsigned const n = dspShifts[(16 - shift) & 7];
 		d->acc = extend(alu < 8 ? (uint32_t) (extend(v) >> n) : v >> n);
 	} else if (shift == 7) {
 		d->acc = !over ? extend(v) : d->negative ? 0x7FFFF : -0x80000;
 	} else {
-		d->acc = extend(v << by[shift]);
+		d->acc = extend(v << dspShifts[shift]);
 	}
 
 	if (o->to >= 0) {
@@ -448,11 +452,28 @@ static inline void arithmetic(struct Tdo* t, const struct TdoDspOp* o) {
 static uint16_t moved(struct Tdo* t) {
 	struct TdoDsp* const d = &t->dsp;
 	struct Operands o = { .back = -1 };
-	operands(d, &o, d->pc, 1);
+	operands(d, d->base, &o, d->pc, 1);
 	lookUp(t, &o);
 	d->pc = (d->pc + o.words) & CODE_MASK;
 	d->clock -= o.words;
 	return value(t, o.at[0]);
+}
+
+// Where an instruction puts the registers
+void dspBases(uint16_t base[4], uint32_t op) {
+	if (op >> 10 & 7) {
+		// Those from here on, but for the second four, which can be set alone
+		for (unsigned i = op & 3; i < ((op & 3) == 1 ? 2 : 4); i++) {
+			base[i] = (op & 0x3FC) + (i - (op & 3)) * 4;
+		}
+		return;
+	}
+	// Eight words of the DSP's own memory that a program has to itself. The programs on the discs use the fourth to the
+	// tenth, and store to them all, and the next program's words follow the eight. (Which of the two fours comes first
+	// makes no difference to them.)
+	for (unsigned i = 0; i < 4; i++) {
+		base[i] = (0x100 | (op & 0x3F) << 2) ^ (i & 1) << 2;
+	}
 }
 
 static void control(struct Tdo* t, uint32_t op) {
@@ -468,12 +489,7 @@ static void control(struct Tdo* t, uint32_t op) {
 				d->pc = d->acc >> 4 & CODE_MASK;
 				break;
 			case 2:
-				// Where the registers are: eight words of the DSP's own memory that a program has to itself. The programs on
-				// the discs use the fourth to the tenth, and store to them all, and the next program's words follow the
-				// eight. (Which of the two fours comes first makes no difference to them.)
-				for (unsigned i = 0; i < 4; i++) {
-					d->base[i] = (0x100 | (op & 0x3F) << 2) ^ (i & 1) << 2;
-				}
+				dspBases(d->base, op);
 				break;
 			case 4:
 				d->depth = (d->depth - 1) & 3;
@@ -498,10 +514,7 @@ static void control(struct Tdo* t, uint32_t op) {
 			break;
 		}
 		case 5:
-			// The registers from here on, but for the second four, which can be set alone
-			for (unsigned i = op & 3; i < ((op & 3) == 1 ? 2 : 4); i++) {
-				d->base[i] = (op & 0x3FC) + (i - (op & 3)) * 4;
-			}
+			dspBases(d->base, op);
 			break;
 		case 7: {
 			unsigned const at = load(t, op & 0x3FF);
@@ -533,6 +546,9 @@ static void control(struct Tdo* t, uint32_t op) {
 void dspSample(struct Tdo* t) {
 	struct TdoDsp* const d = &t->dsp;
 	d->sampleAt += SAMPLE_TICKS;
+	if (t->dspChanged) {
+		forget(t);
+	}
 	if (d->running) {
 		if (d->locked || d->asleep) {
 			// The program asked to be started again with the sample, or is done. (The ROMs switch the DSP on with nothing
@@ -543,14 +559,21 @@ void dspSample(struct Tdo* t) {
 		}
 		d->clock = SAMPLE_TICKS;
 		for (int left = SLOWEST; !d->asleep && left > 0;) {
+#ifdef TDO_DSP_JIT
+			int const ran = t->dspJit ? dspJitRun(t, left) : 0;
+			if (ran) {
+				left -= ran;
+				continue;
+			}
+#endif
 			int const before = d->clock;
 			struct TdoDspOp* o = &t->dspOps[d->pc];
 			struct TdoDspOp now;
 			if (o->kind == NOT_YET || o->base != bases(d)) {
-				workOut(NULL, d, o, d->pc);
+				workOut(NULL, d, d->base, o, d->pc);
 			}
 			if (o->lookUp) {
-				workOut(t, d, &now, d->pc);
+				workOut(t, d, d->base, &now, d->pc);
 				o = &now;
 			}
 			d->pc = o->next;

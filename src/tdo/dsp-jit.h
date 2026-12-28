@@ -1,0 +1,72 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef TDO_DSP_JIT_H
+#define TDO_DSP_JIT_H
+
+// The sound DSP's recompiler, laid out like arqSAT's for the Saturn's DSP: dsp-jit.c finds a block's instructions,
+// a64/dsp-backend.c writes the host's code. dsp.c runs what isn't compiled, and is what this has to match.
+
+#include "tdo.h"
+
+// What dsp.c shares: an operand is a number, a word of ei or mem (which follow each other), or another address
+enum { NUMBER = 0x10000, OTHER = 0x20000 };
+enum { NOT_YET, ARITHMETIC, MOVE, CONTROL };
+void dspWorkOut(const struct TdoDsp* d, const uint16_t base[4], struct TdoDspOp* o, int pc);
+void dspBases(uint16_t base[4], uint32_t op);
+uint16_t dspLoadOther(struct Tdo* t, unsigned address);
+void dspStoreOther(struct Tdo* t, unsigned address, uint16_t value);
+extern const uint8_t dspShifts[8];
+// Data addresses that are more than memory
+enum { AT_PC = 0xEE, AT_CLOCK = 0xEF, AT_AUDLOCK = 0x3EB, AT_CLOCK_RELOAD = 0x3EF, AT_OUTPUT = 0x3F0 };
+
+#ifdef TDO_DSP_JIT
+#include "a64/emit.h"
+#include <stddef.h>
+
+enum { DSP_BLOCK_STEPS = 64 };
+enum DspFlags { FLAGS_NONE, FLAGS_CARRY, FLAGS_ALL };
+
+struct DspStep {
+	struct TdoDspOp o;            // CONTROL: the registers move to base
+	uint16_t base[4];
+	uint8_t flags;                // which of its flags anything reads
+};
+
+enum DspEnd { END_THERE, END_IF, END_ASLEEP };
+
+struct DspPlan {
+	struct DspStep step[DSP_BLOCK_STEPS];
+	int count, words;
+	enum DspEnd end;
+	uint32_t op;                  // END_IF: the branch
+	uint16_t next, to;            // where it goes on, and where if the branch is taken
+};
+
+struct DspBlock {
+	uint64_t base;                // where the registers have to be
+	const void* code;
+	uint16_t words;
+	uint8_t runs, moves;
+	bool refused;
+};
+
+struct DspJit {
+	struct DspBlock blocks[0x200];
+	uint8_t *code, *first;        // the code memory, and where the blocks start in it
+	size_t size;
+	struct Emitter e;
+	void (*enter)(struct Tdo* t, const void* code);
+};
+
+void dspJitInit(struct Tdo* t);
+void dspJitDeinit(struct Tdo* t);
+void dspJitFlush(struct Tdo* t);
+// Runs the block at the DSP's PC if it takes no more than so many words. Returns how many it took: 0 if nothing ran
+int dspJitRun(struct Tdo* t, int left);
+
+// The backend's part
+void backendDspInit(struct DspJit* jit);
+const void* backendDspCompile(struct DspJit* jit, const struct DspPlan* plan);  // NULL: no room
+#endif
+#endif
