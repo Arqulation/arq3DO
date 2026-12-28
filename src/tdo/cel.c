@@ -626,11 +626,45 @@ static inline int offScreen(const struct Row* r, int count) {
 	return until < count ? until : count;
 }
 
+// Whether a part of the cel may face a way that is drawn: one of its corners does. A bent one, such as a tile of a
+// hilly ground, can face away at its first corner alone
+static bool cornerSeen(const struct TdoCels* c) {
+	int64_t const lines = ((c->pre0 >> 6 & 0x3FF) + 1) << (!(c->flags & CCB_PACKED) && (c->pre0 & 7) == 6 && c->pre1 & 0x800);
+	// (Of a packed cel only the longest row could tell its width: it is taken for wide)
+	int64_t const width = c->flags & CCB_PACKED ? 1024 : (c->pre1 & 0x7FF) + 1;
+	// Along the top and the bottom, and down the left and the right side, in 12.20
+	int64_t side[4][2] = {
+		{ c->hdx * width, c->hdy * width },
+		{ (c->hdx + c->hddx * lines) * width, (c->hdy + c->hddy * lines) * width },
+		{ c->vdx * lines * 16, c->vdy * lines * 16 },
+	};
+	uint64_t all = 0;
+	for (int i = 0; i < 2; i++) {
+		side[3][i] = side[2][i] + side[1][i] - side[0][i];
+		for (int k = 0; k < 4; k++) {
+			all |= (uint64_t) (side[k][i] < 0 ? -side[k][i] : side[k][i]);
+		}
+	}
+	// (Large ones less exactly, so that a product fits)
+	int const less = all >> 30 ? 34 - __builtin_clzll(all) : 0;
+	int64_t turns[4];
+	for (int i = 0; i < 4; i++) {
+		int64_t const *const along = side[i >> 1], *const down = side[2 + (i & 1)];
+		turns[i] = (along[0] >> less) * (down[1] >> less) - (along[1] >> less) * (down[0] >> less);
+	}
+	for (int i = 0; i < 4; i++) {
+		if ((turns[i] > 0 && c->flags & CCB_CLOCKWISE) || (turns[i] < 0 && c->flags & CCB_COUNTERCLOCKWISE)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // Draws the pixel that step came to. The first one that would be drawn may end the whole cel, if it faces the wrong
 // way: then it returns false
 static inline bool draw(struct Tdo* t, const struct Mixer* m, struct Row* r, struct Pixel p, const struct Outline* o) {
 	enum Facing const facing = shape(t, m, p, r->cornerX, r->cornerY, o);
-	if (facing == WRONG_WAY && r->first && t->cels.flags & CCB_WRONG_WAY_ENDS) {
+	if (facing == WRONG_WAY && r->first && t->cels.flags & CCB_WRONG_WAY_ENDS && !cornerSeen(&t->cels)) {
 		return false;
 	}
 	r->first = r->first && facing == NOTHING;
