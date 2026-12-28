@@ -129,6 +129,17 @@ struct TdoDsp {
 	int64_t sampleAt;             // when the next sample is due, and the part of a tick past it
 };
 
+// One of the DSP's instructions, worked out for where the registers were when it ran last (dsp.c)
+struct TdoDspOp {
+	uint64_t base;
+	uint16_t op, next;            // the instruction's first word, and where the next one is
+	uint8_t kind, words;
+	uint8_t count, resolve;       // its operands, and whether one of them has to be looked up first
+	int8_t times[2], in[2], shift, to;  // which operand each part of the work takes, or -1
+	int32_t at[8];
+	uint8_t after[8];             // the words read by the time it is looked up
+};
+
 // What the display list set for the lines being drawn
 struct TdoVideo {
 	uint16_t line;
@@ -224,6 +235,7 @@ struct Tdo {
 		int32_t idleTicks;
 	} host;
 	uint8_t ramCode[TDO_RAM_SIZE / 4 + 16];
+	struct TdoDspOp dspOps[0x200];  // by address; kind 0: not worked out
 	uint32_t rom[TDO_ROM_SIZE / 4], kanji[TDO_ROM_SIZE / 4];
 	bool hasKanji;
 	bool pal;
@@ -320,7 +332,8 @@ static inline uint32_t* madamDma(struct Tdo* t, int channel) { return &t->madam.
 // ---- dsp.c: the sound
 
 void dspReset(struct Tdo* t);
-void dspSample(struct Tdo* t);    // the stereo sample that is due
+void dspSample(struct Tdo* t);
+void dspForget(struct Tdo* t);       // its program may have changed    // the stereo sample that is due
 void dspFlush(struct Tdo* t, uint32_t channels);
 uint32_t dspRead(struct Tdo* t, uint32_t offset);
 void dspWrite(struct Tdo* t, uint32_t offset, uint32_t value);

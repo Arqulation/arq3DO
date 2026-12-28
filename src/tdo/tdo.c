@@ -243,6 +243,7 @@ bool tdoLoadState(struct Tdo* t, const void* data, size_t size) {
 		return false;
 	}
 	memcpy(t, (const uint8_t*) data + 8, offsetof(struct Tdo, savedEnd));
+	dspForget(t);
 	// What a crafted state could leave out of range
 	struct TdoDrive* const d = &t->drive;
 	d->commandLength %= sizeof(d->command);

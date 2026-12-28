@@ -18,6 +18,7 @@
 
 #include "tdo.h"
 
+#include <stddef.h>
 #include <string.h>
 
 enum { CODE_MASK = 0x1FF, SAMPLE_TICKS = TDO_CLOCK / TDO_SAMPLE_RATE, SLOWEST = SAMPLE_TICKS };
@@ -201,78 +202,154 @@ static inline void store(struct Tdo* t, unsigned address, uint16_t value) {
 
 // --- Instructions
 
-static inline uint16_t fetch(struct TdoDsp* d) {
-	uint16_t const word = d->code[d->pc];
-	d->pc = (d->pc + 1) & CODE_MASK;
-	d->clock--;
-	return word;
+// The same program runs 44,100 times a second, so each instruction is kept as it was last worked out: which operand
+// goes where, and each one's address as long as the registers stay in their places.
+enum { NOT_YET, ARITHMETIC, MOVE, CONTROL };
+
+// An operand: a number; a word of what the ARM wrote or of the DSP's own memory, which follow each other here; any other
+// address; or an address that is itself looked up
+enum { NUMBER = 0x10000, OTHER = 0x20000, LOOK_UP = 0x40000 };
+
+static inline int32_t place(unsigned address) {
+	address &= 0x3FF;
+	if (address - 0x100 < 0x200) {
+		return 0x100 | (address & 0xFF);
+	}
+	return address < AT_INPUT_STATUS ? address : OTHER | address;
 }
 
-// An instruction's operands: each an address or a number, and where the result goes too, if one was marked for it
-struct Operands {
-	int32_t at[8];                // an address, or a number with NUMBER added
-	int count, used, back;
-};
-enum { NUMBER = 0x10000 };
+static inline uint16_t* held(struct TdoDsp* d) { return (uint16_t*) ((uint8_t*) d + offsetof(struct TdoDsp, ei)); }
+_Static_assert(offsetof(struct TdoDsp, mem) == offsetof(struct TdoDsp, ei) + 0x200, "ei and mem follow each other");
 
-static void operands(struct Tdo* t, struct Operands* o, int wanted) {
-	struct TdoDsp* const d = &t->dsp;
-	o->count = o->used = 0;
-	o->back = -1;
-	while (o->count < wanted) {
-		uint32_t const word = fetch(d);
-		if ((word & 0xC000) == 0xC000) {
-			uint32_t const v = word & 0x1FFF;
-			o->at[o->count++] = NUMBER | (word & 0x2000 ? v << 3 : ((v ^ 0x1000) - 0x1000) & 0xFFFF);
-			continue;
-		}
-		if ((word & 0xE000) == 0x8000) {
-			int const at = word & 0x400 ? load(t, word & 0x3FF) & 0x3FF : word & 0x3FF;
-			o->at[o->count++] = at;
-			o->back = word & 0x800 ? at : o->back;
-			continue;
-		}
-		int const registers = !(word & 0x8000) ? 3 : word & 0x400 ? 2 : 1;
-		for (int i = registers - 1; i >= 0; i--) {
-			uint32_t const r = word >> i * 5 & 0x1F;
-			int at = (d->base[r >> 2 & 3] + (r & 3)) & 0x3FF;
-			at = r & 0x10 ? load(t, at) & 0x3FF : at;
-			o->at[o->count++] = at;
-			if ((registers == 2 && (word & (i ? 0x1000 : 0x800))) || (registers == 1 && (word & 0x800))) {
-				o->back = at;
-			}
-		}
+static inline uint16_t value(struct Tdo* t, int32_t at) {
+	if (at & OTHER) {
+		return loadOther(t, at);
+	}
+	uint16_t const word = held(&t->dsp)[at & 0x1FF];
+	return at & NUMBER ? (uint16_t) at : word;
+}
+
+static inline void put(struct Tdo* t, int32_t at, uint16_t v) {
+	if (at & 0x100 && !(at & OTHER)) {
+		held(&t->dsp)[at & 0x1FF] = v;
+	} else {
+		storeOther(t, at & 0x3FF, v);
 	}
 }
 
-static inline uint16_t operand(struct Tdo* t, struct Operands* o) {
-	int32_t const at = o->used < o->count ? o->at[o->used++] : NUMBER;
-	return at & NUMBER ? (uint16_t) at : load(t, at);
+static inline uint64_t bases(const struct TdoDsp* d) {
+	uint64_t all;
+	memcpy(&all, d->base, sizeof(all));
+	return all;
+}
+
+// Reads operands until there are as many as wanted. Returns the one that the result goes back to, or -1
+static int operands(const struct TdoDsp* d, struct TdoDspOp* o, int pc, int wanted) {
+	int back = -1;
+	while (o->count < wanted) {
+		uint32_t const word = d->code[(pc + o->words++) & CODE_MASK];
+		int const first = o->count;
+		if ((word & 0xC000) == 0xC000) {
+			uint32_t const v = word & 0x1FFF;
+			o->at[o->count++] = NUMBER | (word & 0x2000 ? v << 3 & 0xFFFF : ((v ^ 0x1000) - 0x1000) & 0xFFFF);
+		} else if ((word & 0xE000) == 0x8000) {
+			back = word & 0x800 ? o->count : back;
+			o->at[o->count++] = word & 0x400 ? LOOK_UP | (word & 0x3FF) : (uint32_t) place(word);
+		} else {
+			int const registers = !(word & 0x8000) ? 3 : word & 0x400 ? 2 : 1;
+			for (int i = registers - 1; i >= 0; i--) {
+				uint32_t const r = word >> i * 5 & 0x1F;
+				int const at = (d->base[r >> 2 & 3] + (r & 3)) & 0x3FF;
+				if ((registers == 2 && (word & (i ? 0x1000 : 0x800))) || (registers == 1 && (word & 0x800))) {
+					back = o->count;
+				}
+				o->at[o->count++] = r & 0x10 ? LOOK_UP | at : place(at);
+			}
+		}
+		for (int i = first; i < o->count; i++) {
+			o->after[i] = o->words;
+			o->resolve |= (o->at[i] & LOOK_UP) != 0;
+		}
+	}
+	return back;
+}
+
+static void workOut(const struct TdoDsp* d, struct TdoDspOp* o, int pc) {
+	uint32_t const op = d->code[pc];
+	*o = (struct TdoDspOp) { .base = bases(d), .op = (uint16_t) op, .words = 1, .times = { -1, -1 }, .in = { -1, -1 }, .shift = -1, .to = -1 };
+	if (!(op & 0x8000)) {
+		o->kind = ARITHMETIC;
+		int const from[2] = { op >> 10 & 3, op >> 8 & 3 };
+		bool const shifted = (op & 15) == 8;
+		int wanted = op >> 13 & 3, used = 0;
+		if (!wanted && (from[0] == 1 || from[0] == 2 || from[1] == 1 || from[1] == 2)) {
+			wanted = 4;
+		}
+		int const back = operands(d, o, pc, wanted + shifted);
+		// (One that isn't there is 0)
+		if (from[0] == 3 || from[1] == 3) {
+			o->times[0] = (int8_t) used++;
+			o->times[1] = op & 0x1000 ? (int8_t) used++ : -1;
+		}
+		for (int i = 0; i < 2; i++) {
+			o->in[i] = from[i] == 1 || from[i] == 2 ? (int8_t) used++ : -1;
+		}
+		o->shift = shifted ? (int8_t) used++ : -1;
+		for (int i = o->count; i < used; i++) {
+			o->at[i] = NUMBER;
+		}
+		o->to = back >= 0 ? (int8_t) back : used < o->count && !(o->at[used] & NUMBER) ? (int8_t) used : -1;
+	} else if ((op & 0x7C00) == 0x1800 || (op & 0x7C10) == 0x1000) {
+		o->kind = MOVE;
+		operands(d, o, pc, 1);
+		o->to = 7;
+		o->at[7] = place(op & 0x800 ? op : d->base[op >> 2 & 3] + (op & 3));
+	} else {
+		o->kind = CONTROL;
+	}
+	o->next = (pc + o->words) & CODE_MASK;
+}
+
+void dspForget(struct Tdo* t) {
+	for (int i = 0; i <= CODE_MASK; i++) {
+		t->dspOps[i].kind = NOT_YET;
+	}
+}
+
+// Looks up the addresses that are kept in memory, into at. What is read there can be the counters, which have only come
+// as far as the operand's own word
+static const int32_t* lookUp(struct Tdo* t, const struct TdoDspOp* o, int32_t at[8]) {
+	struct TdoDsp* const d = &t->dsp;
+	int const pc = d->pc, clock = d->clock;
+	memcpy(at, o->at, sizeof(o->at));
+	for (int i = 0; i < o->count; i++) {
+		if (at[i] & LOOK_UP) {
+			d->pc = (pc + o->after[i]) & CODE_MASK;
+			d->clock = clock - o->after[i];
+			at[i] = place(load(t, at[i] & 0x3FF));
+		}
+	}
+	d->pc = pc;
+	d->clock = clock;
+	return at;
 }
 
 static int32_t extend(uint32_t v) { return (int32_t) (v << 12) >> 12; }
 
-static void arithmetic(struct Tdo* t, uint32_t op) {
+static inline void arithmetic(struct Tdo* t, const struct TdoDspOp* o, const int32_t* at) {
 	struct TdoDsp* const d = &t->dsp;
+	uint32_t const op = o->op;
 	unsigned const a = op >> 10 & 3, b = op >> 8 & 3, alu = op >> 4 & 15;
 	unsigned shift = op & 15;
-	int wanted = op >> 13 & 3;
-	if (!wanted && (a == 1 || a == 2 || b == 1 || b == 2)) {
-		wanted = 4;
-	}
-	wanted += shift == 8;
-	struct Operands o;
-	operands(t, &o, wanted);
-
 	uint32_t in[2], product = 0;
-	if (a == 3 || b == 3) {
-		int32_t const x = (int16_t) operand(t, &o);
-		int32_t const y = op & 0x1000 ? (int16_t) operand(t, &o) : d->acc >> 4;
+	if (o->times[0] >= 0) {
+		int32_t const x = (int16_t) value(t, at[o->times[0]]);
+		int32_t const y = o->times[1] >= 0 ? (int16_t) value(t, at[o->times[1]]) : d->acc >> 4;
 		product = (uint32_t) (x * y >> 11);
 	}
 	unsigned const from[2] = { a, b };
 	for (int i = 0; i < 2; i++) {
-		in[i] = (!from[i] ? (uint32_t) d->acc : from[i] == 3 ? product : (uint32_t) operand(t, &o) << 4) & 0xFFFFF;
+		in[i] = (o->in[i] >= 0 ? (uint32_t) value(t, at[o->in[i]]) << 4 : from[i] ? product : (uint32_t) d->acc) & 0xFFFFF;
 	}
 
 	uint32_t const x = in[0], y = in[1], top = 0x80000;
@@ -337,7 +414,7 @@ static void arithmetic(struct Tdo* t, uint32_t op) {
 	// The shifter: 0 to 7 to the left (7: hold it at the largest or smallest instead), 9 to 15 to the right
 	static uint8_t const by[8] = { 0, 1, 2, 3, 4, 5, 8, 16 };
 	if (shift == 8) {
-		shift = operand(t, &o) & 15;
+		shift = value(t, at[o->shift]) & 15;
 	}
 	if (shift & 8) {
 		unsigned const n = by[(16 - shift) & 7];
@@ -348,17 +425,21 @@ static void arithmetic(struct Tdo* t, uint32_t op) {
 		d->acc = extend(v << by[shift]);
 	}
 
-	if (o.back >= 0) {
-		store(t, o.back, (uint16_t) (d->acc >> 4));
-	} else if (o.used < o.count && !(o.at[o.used] & NUMBER)) {
-		store(t, o.at[o.used], (uint16_t) (d->acc >> 4));
+	if (o->to >= 0) {
+		put(t, at[o->to], (uint16_t) (d->acc >> 4));
 	}
 }
 
+// The one operand of an instruction whose first word has been read
 static uint16_t moved(struct Tdo* t) {
-	struct Operands o;
-	operands(t, &o, 1);
-	return operand(t, &o);
+	struct TdoDsp* const d = &t->dsp;
+	struct TdoDspOp o = { 0 };
+	int32_t at[8];
+	operands(d, &o, d->pc, 1);
+	lookUp(t, &o, at);
+	d->pc = (d->pc + o.words) & CODE_MASK;
+	d->clock -= o.words;
+	return value(t, at[0]);
 }
 
 static void control(struct Tdo* t, uint32_t op) {
@@ -398,9 +479,8 @@ static void control(struct Tdo* t, uint32_t op) {
 		case 1:
 			d->pc = to;
 			break;
-		case 4: {
-			unsigned at = d->base[op >> 2 & 3] + (op & 3);
-			at = op & 0x10 ? load(t, at) : at;
+		case 4: {                     // (To a register itself: a MOVE)
+			unsigned const at = load(t, d->base[op >> 2 & 3] + (op & 3));
 			store(t, at, moved(t));
 			break;
 		}
@@ -409,9 +489,6 @@ static void control(struct Tdo* t, uint32_t op) {
 			for (unsigned i = op & 3; i < ((op & 3) == 1 ? 2 : 4); i++) {
 				d->base[i] = (op & 0x3FC) + (i - (op & 3)) * 4;
 			}
-			break;
-		case 6:
-			store(t, op & 0x3FF, moved(t));
 			break;
 		case 7: {
 			unsigned const at = load(t, op & 0x3FF);
@@ -454,11 +531,20 @@ void dspSample(struct Tdo* t) {
 		d->clock = SAMPLE_TICKS;
 		for (int left = SLOWEST; !d->asleep && left > 0;) {
 			int const before = d->clock;
-			uint32_t const op = fetch(d);
-			if (op & 0x8000) {
-				control(t, op);
+			struct TdoDspOp* const o = &t->dspOps[d->pc];
+			if (o->kind == NOT_YET || o->base != bases(d)) {
+				workOut(d, o, d->pc);
+			}
+			int32_t found[8];
+			const int32_t* const at = o->resolve ? lookUp(t, o, found) : o->at;
+			d->pc = o->next;
+			d->clock = before - o->words;
+			if (o->kind == ARITHMETIC) {
+				arithmetic(t, o, at);
+			} else if (o->kind == MOVE) {
+				put(t, at[7], value(t, at[0]));
 			} else {
-				arithmetic(t, op);
+				control(t, o->op);
 			}
 			left -= d->clock < before ? before - d->clock : 1;
 		}
@@ -503,8 +589,10 @@ void dspWrite(struct Tdo* t, uint32_t offset, uint32_t value) {
 	if (offset >= 0x1800 && offset < 0x2000) {
 		d->code[offset >> 1 & (CODE_MASK - 1)] = high;
 		d->code[(offset >> 1 & (CODE_MASK - 1)) + 1] = low;
+		dspForget(t);
 	} else if (offset >= 0x2000 && offset < 0x3000) {
 		d->code[offset >> 2 & CODE_MASK] = low;
+		dspForget(t);
 	} else if (offset >= 0x3000 && offset < 0x3200) {
 		d->ei[offset >> 1 & 0xFE] = high;
 		d->ei[(offset >> 1 & 0xFE) + 1] = low;
