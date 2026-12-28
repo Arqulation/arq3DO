@@ -206,6 +206,33 @@ static struct Mixer mixer(struct Tdo* t) {
 
 static int channel(uint32_t color, int i) { return color >> (10 - i * 5) & 31; }
 
+// The three parts of a colour, apart: blue at bit 0, red at 10, green at 21. Each has room for eight bits
+enum { PART_ONE = 1 | 1 << 10 | 1 << 21, PART_COLOR = PART_ONE * 31, PART_ALL = PART_ONE * 255 };
+static inline uint32_t apart(uint32_t color) { return (color | color << 16) & PART_COLOR; }
+
+// The plain sums, all three parts at once: a colour times and over something, plus another, perhaps halved, at most 31.
+// The multipliers are the control's or the pixel's own (its bits 13 and 14: 0 or 1), and the flags change nothing
+static inline uint32_t plainSum(uint32_t control, uint32_t own, uint32_t there, uint32_t multipliers) {
+	uint32_t const first = control & 0x8000 ? there : own;
+	unsigned const over = control >> 8 & 3 ? control >> 8 & 3 : 4;
+	uint32_t sum;
+	if (control >> 13 & 1) {
+		sum = (first & 31) * ((multipliers & 7) + 1) | (first >> 10 & 31) * ((multipliers >> 6 & 7) + 1) << 10 |
+			(first >> 5 & 31) * ((multipliers >> 3 & 7) + 1) << 21;
+	} else {
+		sum = apart(first) * ((control >> 10 & 7) + 1);
+	}
+	sum = sum >> over & PART_ONE * (255u >> over);
+	switch (control >> 6 & 3) {
+	case 1: sum += (control >> 1 & 31) * PART_ONE; break;
+	case 2: sum += apart(there); break;
+	case 3: sum += apart(own); break;
+	}
+	sum = sum >> (control & 1) & PART_ALL;
+	sum = (sum | ((sum >> 5 | sum >> 6 | sum >> 7) & PART_ONE) * 31) & PART_COLOR;
+	return (sum | sum >> 16) & 0x7FFF;
+}
+
 // What the pixel processor makes of a pixel and of what is there
 static uint16_t mix(struct Tdo* t, const struct Mixer* m, struct Pixel p, uint32_t there) {
 	uint32_t const flags = t->cels.flags;
@@ -221,7 +248,11 @@ static uint16_t mix(struct Tdo* t, const struct Mixer* m, struct Pixel p, uint32
 		int const av = control >> 1 & 31;
 		bool const steered = flags & CCB_AV_IS_CONTROL;
 		out = p.color & 0x8000;
-		for (int i = 0; i < 3; i++) {
+		bool const plain = !(control & 0x4000) && !(flags & (CCB_XOR | CCB_AV_IS_CONTROL));
+		if (plain) {
+			out |= plainSum(control, p.color, there, p.multipliers);
+		}
+		for (int i = plain ? 3 : 0; i < 3; i++) {
 			int const own = channel(p.color, i);
 			int by = control >> 10 & 7, over = control >> 8 & 3;
 			switch (control >> 13 & 3) {
