@@ -835,7 +835,8 @@ void celRun(struct Tdo* t) {
 		c->cost += COST_BLOCK;
 		c->next = pointer(t, at + 0x04, flags & CCB_NEXT_ABSOLUTE);
 		if (!(flags & CCB_SKIP)) {
-			uint32_t source = pointer(t, at + 0x08, flags & CCB_SOURCE_ABSOLUTE);
+			// (Whole words: a game's films are given two bytes late, and start where the word does)
+			uint32_t source = pointer(t, at + 0x08, flags & CCB_SOURCE_ABSOLUTE) & ~3u;
 			uint32_t const plut = pointer(t, at + 0x0C, flags & CCB_PLUT_ABSOLUTE);
 			if (flags & CCB_LOAD_POSITION) {
 				c->x = (int32_t) load(t, at + 0x10);
