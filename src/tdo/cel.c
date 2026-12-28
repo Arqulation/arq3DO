@@ -683,6 +683,96 @@ static inline struct Pixel known(struct Tdo* t, const struct Mixer* m, struct Kn
 	return p;
 }
 
+// Where the pixels of a stretch of a row come from: so many bits each, or a word if the source is laid out as a frame buffer
+struct Stretch {
+	uint32_t at;                  // in bits, or the address of a word
+	bool framed, same;            // (same: they are all the one pixel)
+	int half, depth;
+};
+
+typedef int32_t Four __attribute__((vector_size(16)));
+typedef int16_t Corners __attribute__((vector_size(8)));      // x and y of a pixel's upper right corner, then of its lower right one
+union Pairs { Corners c; uint32_t pair[2]; };
+
+// Two small numbers next to each other
+static inline uint32_t beside(uint32_t pair) { return (pair | pair >> 13) & 63; }
+
+// The next pixels of a turned cel, as many of these as have their places in 32 bits, and says how many that was. Their
+// corners go along together. Most cover a piece of one line, which is drawn right here.
+static int turnedRun(struct Tdo* t, const struct Mixer* m, struct Known* k, struct Row* r, const struct Stretch* s, struct Pixel p,
+		int count) {
+	uint32_t const flags = t->cels.flags;
+	count = count < r->near - r->column ? count : r->near - r->column;
+	// (A pixel that may end the cel is the general way's)
+	if (count <= 0 || (r->first && flags & CCB_WRONG_WAY_ENDS)) {
+		return 0;
+	}
+	int const before = r->column, from = r->from > before ? r->from : before;
+	int const to = r->to < before + count ? r->to : before + count;
+	Four at, by;
+	memcpy(&at, r->at, sizeof(at));
+	memcpy(&by, r->by, sizeof(by));
+	Four const start = at;
+	at += by * (from - before);
+	Corners now = __builtin_convertvector(at >> 20, Corners);
+	int64_t cost = 0;
+	for (int i = from; i < to; i++) {
+		Corners const last = now;
+		at += by;
+		now = __builtin_convertvector(at >> 20, Corners);
+		union Pairs const old = { last }, new = { now };
+		if (old.pair[0] == new.pair[0] && old.pair[1] == new.pair[1]) {
+			continue;
+		}
+		Corners const first = (union Pairs) { .pair = { old.pair[0], old.pair[0] } }.c;
+		union Pairs const right = { now - first + SMALL }, left = { last - first + SMALL };
+		const struct Outline* o = NULL;
+		if (!((right.pair[0] | right.pair[1] | left.pair[1]) & 0x10001u * (0x10000 - SMALL * 2))) {
+			uint32_t const key = 1u << 18 | beside(right.pair[0]) | beside(right.pair[1]) << 6 | beside(left.pair[1]) << 12;
+			o = &outlines[key * 0x9E3779B1u >> 24];
+			o = o->key == key ? o : outline((int[4]) { last[0], now[0], now[2], last[2] }, (int[4]) { last[1], now[1], now[3], last[3] });
+			if (!o->count) {
+				continue;
+			}
+		}
+		if (!s->same) {
+			uint32_t const v = s->framed ? load(t, s->at + (uint32_t) (i - before) * 4) >> s->half & 0xFFFF :
+				bits(t, &(struct Source) { s->at + (uint32_t) ((i - before) * s->depth) }, s->depth);
+			p = known(t, m, k, v, s->depth);
+			if (p.clear) {
+				continue;
+			}
+		}
+		if (o && o->count == 1) {
+			int const y = last[1] + o->piece[0].row;
+			if (flags & (o->piece[0].up ? CCB_CLOCKWISE : CCB_COUNTERCLOCKWISE) && y >= 0 && y <= m->bottom) {
+				bool const reads = m->reads[p.color >> 15];
+				unsigned const half = y & 1 ? 0 : 16;
+				int const end = last[0] + o->piece[0].right, stop = end > m->right ? m->right + 1 : end;
+				int x = last[0] + o->piece[0].left;
+				for (x = x < 0 ? 0 : x; x < stop; x++) {
+					uint32_t out = p.mixed;
+					if (reads) {
+						out = mix(t, m, p, load(t, m->readBase + (uint32_t) ((y >> 1) * m->readPitch + x) * 4) >> half & 0xFFFF);
+					}
+					uint32_t* const word = tdoRam(t, m->writeBase + (uint32_t) ((y >> 1) * m->writePitch + x) * 4);
+					*word = (*word & 0xFFFF0000u >> half) | out << half;
+					cost += COST_WRITE + (reads ? COST_READ : 0);
+				}
+			}
+			continue;
+		}
+		int const x[4] = { last[0], now[0], now[2], last[2] }, y[4] = { last[1], now[1], now[3], last[3] };
+		shape(t, m, p, x, y, o);
+	}
+	t->cels.cost += cost;
+	at = start + by * count;
+	memcpy(r->at, &at, sizeof(at));
+	r->column += count;
+	rightCorners(r);
+	return count;
+}
+
 // A row of a cel that is upright, or lies on its side: then its pixels go down or up the screen, and the row is so
 // many of the screen's columns
 struct Strip {
@@ -951,6 +1041,12 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 					}
 					continue;
 				}
+				if (!r.skip && !r.empty) {
+					int const done = turnedRun(t, &m, &memory, &r, &(struct Stretch) { s.at, .same = kind != 1, .depth = depth }, p, count);
+					spent += COST_SOURCE * done;
+					s.at += kind == 1 ? (uint32_t) (done * depth) : 0;
+					count -= done;
+				}
 				for (; count; count--) {
 					int const off = r.skip || r.empty ? 0 : offScreen(&r, count);
 					if (off) {
@@ -998,7 +1094,15 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 			if (stretched && !r.empty) {
 				stretchRow(t, &m, &strip, source, framed, line & 1 ? 0 : 16, skipped, width);
 			}
-			for (int i = atOnce ? width : skipped; i < width; i++) {
+			int done = atOnce ? width : skipped;
+			if (!strips && !atOnce) {
+				struct Stretch const all = { framed ? source + (uint32_t) done * 4 : (source << 3) + (uint32_t) (done * depth), framed, false,
+					line & 1 ? 0 : 16, depth };
+				int const turned = turnedRun(t, &m, &memory, &r, &all, (struct Pixel) { 0 }, width - done);
+				spent += COST_SOURCE * turned;
+				done += turned;
+			}
+			for (int i = done; i < width; i++) {
 				int const off = strips ? 0 : offScreen(&r, width - i);
 				if (off) {
 					spent += COST_SOURCE * off;
