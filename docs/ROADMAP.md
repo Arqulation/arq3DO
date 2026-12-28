@@ -33,7 +33,8 @@ and isn't planned.
    trackballs, which are mice, and a panel, a device of three bytes (number C0) with both players' coins and starts. The
    board's ROM is half a console's, and is taken to be there twice. A home game finds the
    flight stick and has it calibrated, with its throttle felt in the cockpit,
-   and another is played with the mouse. To do: a gun on a PAL console.
+   and another is played with the mouse. A gun works on a PAL console too,
+   but the one game tried there reckons with NTSC's lines, so its shots land about 70 lines too low.
 
 7. **The app of its own.** It builds for 64-bit ARM and x86-64, runs home and arcade discs at the right speed and writes
    the battery's memory to its save file. Not looked at yet: its menus on a screen, 32-bit ARM, Android, and packages.
@@ -58,6 +59,7 @@ Each of these is a guess in the code, marked there, until a test settles it.
 - The shape of CLIO's random numbers.
 - The first word that the player bus brings in.
 - Where a picture 320 dots wide sits on a PAL console, whose own are 384: in the middle here, with black on both sides.
+- Where a gun's count starts and the picture's left edge is on a PAL console: no game with PAL numbers of its own was found.
 - How bright the picture must be for a gun to see the beam: it always sees it, unless it points past the picture.
 - Three lines of noise at the very top of one animated game's pictures: it clears its screens from a third one, whose
   start its own code has written a table over. A television would hide them; not compared with a console.
