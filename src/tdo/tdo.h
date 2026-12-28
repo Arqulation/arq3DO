@@ -134,10 +134,8 @@ struct TdoDspOp {
 	uint64_t base;
 	uint16_t op, next;            // the instruction's first word, and where the next one is
 	uint8_t kind, words;
-	uint8_t count, resolve;       // its operands, and whether one of them has to be looked up first
-	int8_t times[2], in[2], shift, to;  // which operand each part of the work takes, or -1
-	int32_t at[8];
-	uint8_t after[8];             // the words read by the time it is looked up
+	bool lookUp;                  // an operand's address is kept in memory
+	int32_t times[2], in[2], shift, to;  // the operand that each part of the work takes, or below 0
 };
 
 // What the display list set for the lines being drawn
