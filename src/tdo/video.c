@@ -119,13 +119,22 @@ static void colors(const uint32_t* clut, const uint32_t* from, bool upper, uint3
 
 static void drawLine(struct Tdo* t, uint32_t* out) {
 	struct TdoVideo* const v = &t->video;
-	int const width = tdoWidth(t);
+	int width = tdoWidth(t);
 	if (!v->running || !(v->control & VDL_VIDEO) || !(t->madam.mctl & MCTL_VIDEO)) {
 		memset(out, 0, width * 4);
 		return;
 	}
 	static const uint16_t pitches[8] = { 320, 384, 512, 640, 1024, 320, 320, 320 };
-	uint32_t const row = v->current + (v->row >> 1) * pitches[v->control >> 23 & 7] * 4;
+	int const pitch = pitches[v->control >> 23 & 7];
+	if (pitch < width) {
+		// A narrow picture on a PAL console, in the middle (inferred: the console's own first screen is one)
+		int const edge = (width - pitch) / 2;
+		memset(out, 0, edge * 4);
+		memset(out + edge + pitch, 0, edge * 4);
+		out += edge;
+		width = pitch;
+	}
+	uint32_t const row = v->current + (v->row >> 1) * pitch * 4;
 	int const shift = v->row & 1 ? 0 : 16;
 	uint32_t const* const from = tdoRam(t, row);
 	bool const whole = tdoRam(t, row + (width - 1) * 4) == from + width - 1;    // (or it goes past the end of the memory)

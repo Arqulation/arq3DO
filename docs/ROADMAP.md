@@ -57,6 +57,7 @@ Each of these is a guess in the code, marked there, until a test settles it.
   said to have) and 480 for all of it. Not measured on a real drive, and a change of speed takes no time yet.
 - The shape of CLIO's random numbers.
 - The first word that the player bus brings in.
+- Where a picture 320 dots wide sits on a PAL console, whose own are 384: in the middle here, with black on both sides.
 - How bright the picture must be for a gun to see the beam: it always sees it, unless it points past the picture.
 - Three lines of noise at the very top of one animated game's pictures: it clears its screens from a third one, whose
   start its own code has written a table over. A television would hide them; not compared with a console.
