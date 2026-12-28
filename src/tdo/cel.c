@@ -130,9 +130,11 @@ struct Mixer {
 	int readPitch, writePitch;
 	int right, bottom;            // the last column and line that may be drawn
 	bool reads[2];
-	// A 16-bit colour of its own that nothing is done to but this: its lowest bit chosen, then bits cleared and set
+	// A 16-bit colour of its own that nothing is done to but this: its lowest bit chosen, each of its three parts looked up
+	// (if there is a table for that), then bits cleared and set
 	bool straight;
-	uint16_t keep, set;
+	const uint8_t* shade[2];
+	uint16_t keep, set, own;      // (own: bits that go out as they came in)
 	uint8_t blue;
 };
 
@@ -144,6 +146,23 @@ static int pitch(uint32_t code) {
 // Times two, four or eight, divided by the same and nothing added: the colour itself, whatever the flags are
 static inline bool leavesAlone(uint32_t control) {
 	return !(control & 0xE0C1) && (control >> 10 & 7) + 1 == 1u << (control >> 8 & 3) && control >> 8 & 3;
+}
+
+// What becomes of each value of red, green or blue, where that depends on nothing else. The tables are kept from cel to cel
+static uint16_t mix(struct Tdo* t, const struct Mixer* m, struct Pixel p, uint32_t there);
+
+static const uint8_t* shades(struct Tdo* t, const struct Mixer* m, unsigned half) {
+	static struct { uint32_t key; uint8_t to[32]; } kept[16];
+	uint32_t const key = 1u << 31 | (t->cels.flags & (CCB_XOR | CCB_AV_IS_CONTROL)) << 8 | m->half[half];
+	unsigned const at = (key ^ key >> 4 ^ key >> 8 ^ key >> 12) & 15;
+	if (kept[at].key != key) {
+		for (uint32_t v = 0; v < 32; v++) {
+			struct Pixel const grey = { .color = (uint16_t) (half << 15 | v * 0x421) };
+			kept[at].to[v] = mix(t, m, grey, 0) >> 5 & 31;
+		}
+		kept[at].key = key;
+	}
+	return kept[at].to;
 }
 
 static struct Mixer mixer(struct Tdo* t) {
@@ -164,10 +183,23 @@ static struct Mixer mixer(struct Tdo* t) {
 	}
 	uint32_t const cobs = r[REG_CONTROL / 4];
 	unsigned const top = cobs >> 30, low = cobs >> 28 & 3;
-	m.straight = c->pre0 & 0x10 && depths[c->pre0 & 7] == 16 &&
-		leavesAlone(m.half[0]) && leavesAlone(m.half[1]) && top != 3 && low != 3;
-	m.keep = (uint16_t) ((top ? 0xFFFF : 0x7FFF) & (low ? 0xFFFF : 0xFFFE));
+	// The bits 15 and 0 may be the position: the pixel's own, or the same for the whole cel
+	uint16_t const chosen = (uint16_t) ((top == 3 ? 0x8000 : 0) | (low == 3));
+	bool const swapped = cobs & CONTROL_SWAP && (c->flags & CCB_PACKED || !(c->pre1 & 0x4000));
+	m.straight = c->pre0 & 0x10 && depths[c->pre0 & 7] == 16 && !(chosen && swapped);
+	for (unsigned i = 0; i < 2 && m.straight; i++) {
+		if (!leavesAlone(m.half[i])) {
+			m.straight = !m.reads[i] && (m.half[i] >> 13 & 3) != 1;
+			m.shade[i] = m.straight ? shades(t, &m, i) : NULL;
+		}
+	}
+	m.keep = (uint16_t) ((top ? 0xFFFF : 0x7FFF) & (low ? 0xFFFF : 0xFFFE) & ~chosen);
 	m.set = (uint16_t) ((top == 1 ? 0x8000 : 0) | (low == 1));
+	if (c->flags & CCB_OWN_POSITION) {
+		m.own = chosen;
+	} else {
+		m.set |= ((c->y & 0x8000) | (c->x >> 15 & 1)) & chosen;
+	}
 	m.blue = (c->flags & CCB_PACKED ? cobs >> 20 : c->pre1 >> 12) & 3;
 	return m;
 }
@@ -578,8 +610,11 @@ static inline struct Pixel known(struct Tdo* t, const struct Mixer* m, struct Kn
 	}
 	if (m->straight) {
 		uint16_t const color = lowBlue(v, m->blue);
-		bool const black = !(color & 0x7FFF) && !(t->cels.flags & CCB_NO_BLACK);
-		return (struct Pixel) { .color = color, .mixed = (uint16_t) (((color | (black ? 0x0400 : 0)) & m->keep) | m->set),
+		const uint8_t* const shade = m->shade[color >> 15];
+		uint32_t const out = !shade ? color :
+			(color & 0x8000u) | (uint32_t) shade[color >> 10 & 31] << 10 | (uint32_t) shade[color >> 5 & 31] << 5 | shade[color & 31];
+		bool const black = !(out & 0x7FFF) && !(t->cels.flags & CCB_NO_BLACK);
+		return (struct Pixel) { .color = color, .mixed = (uint16_t) (((out | (black ? 0x0400 : 0)) & m->keep) | m->set | (v & m->own)),
 			.clear = !(v & 0x7FFF) && !(t->cels.flags & CCB_BACKGROUND) };
 	}
 	struct Pixel p = decode(t, v);
