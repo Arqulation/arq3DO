@@ -14,6 +14,7 @@
 // - the semaphore's two lowest status bits (each side's "I have read it")
 // - how long an instruction takes: a tick for each of its words
 // - what the output channels' status says (the room left)
+// - that a cleared input channel waits for the program's first look before it fills (worked out from what programs do)
 
 #include "tdo.h"
 
@@ -77,14 +78,17 @@ static void fill(struct Tdo* t, int channel) {
 	}
 }
 
+// A channel is filled after the program has looked at it, so the first look at one that was cleared finds nothing: a
+// program that decodes films throws one sample of each channel away first, and has all of its data after that. The
+// ones that play stereo ask how many samples there are first, and so still start with the left one.
 static uint16_t take(struct Tdo* t, int channel) {
 	struct TdoFifo* const f = &t->dsp.fifo[channel];
-	fill(t, channel);
 	if (f->count) {
 		t->dsp.ei[AT_HELD + channel] = f->data[f->first];
 		f->first = (f->first + 1) & 7;
 		f->count--;
 	}
+	fill(t, channel);
 	return t->dsp.ei[AT_HELD + channel];
 }
 
@@ -125,8 +129,9 @@ static uint16_t loadOther(struct Tdo* t, unsigned address) {
 		return take(t, address - AT_INPUT);
 	}
 	if (address >= AT_INPUT_STATUS && address < AT_INPUT_STATUS + TDO_DSP_INPUTS) {
+		unsigned const count = d->fifo[address - AT_INPUT_STATUS].count;
 		fill(t, address - AT_INPUT_STATUS);
-		return d->fifo[address - AT_INPUT_STATUS].count;
+		return count;
 	}
 	switch (address) {
 	case AT_OUTPUT_STATUS: case AT_OUTPUT_STATUS + 1: case AT_OUTPUT_STATUS + 2: case AT_OUTPUT_STATUS + 3:
