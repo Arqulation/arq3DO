@@ -150,6 +150,31 @@ static void drawLine(struct Tdo* t, uint32_t* out) {
 	}
 }
 
+// The line's two at twice the width
+static void drawLine2x(struct Tdo* t, const uint32_t* plain, uint32_t* out) {
+	struct TdoVideo* const v = &t->video;
+	int const width = tdoWidth(t);
+	for (int x = 0; x < width * 4; x++) {
+		out[x] = plain[x % (width * 2) / 2];
+	}
+	static const uint16_t pitches[8] = { 320, 384, 512, 640, 1024, 320, 320, 320 };
+	int const pitch = pitches[v->control >> 23 & 7], edge = pitch < width ? (width - pitch) / 2 : 0;
+	if (!v->running || !(v->control & VDL_VIDEO) || !(t->madam.mctl & MCTL_VIDEO)) {
+		return;
+	}
+	for (int x = 0; x < width - edge * 2; x++) {
+		uint32_t const at = (uint32_t) (tdoRam(t, v->current + (uint32_t) ((v->row >> 1) * pitch + x) * 4) - t->ram) * 2 + (v->row & 1);
+		if (t->sharp->was[at] != (uint16_t) (t->ram[at >> 1] >> (at & 1 ? 0 : 16))) {
+			continue;
+		}
+		for (int i = 0; i < 4; i++) {
+			uint32_t const dot = t->sharp->quad[at][i];
+			out[(i >> 1) * width * 2 + (edge + x) * 2 + (i & 1)] =
+				(v->clut[dot >> 10 & 31] & 0xFF0000) | (v->clut[dot >> 5 & 31] & 0x00FF00) | (v->clut[dot & 31] & 0x0000FF);
+		}
+	}
+}
+
 void videoLine(struct Tdo* t) {
 	struct TdoVideo* const v = &t->video;
 	if (v->line++ >= lastLine(t)) {
@@ -185,6 +210,9 @@ void videoLine(struct Tdo* t) {
 	int const shown = v->line - FIRST_SHOWN;
 	if (shown >= 0 && shown < tdoHeight(t)) {
 		drawLine(t, &t->picture[shown * tdoWidth(t)]);
+		if (t->sharp) {
+			drawLine2x(t, &t->picture[shown * tdoWidth(t)], &t->sharp->picture[shown * tdoWidth(t) * 4]);
+		}
 	}
 	if (v->running) {
 		tdoBus(t, v->control & VDL_VIDEO ? BUS_LINE : 0);
@@ -226,5 +254,6 @@ void videoSportWrite(struct Tdo* t, uint32_t offset, uint32_t value) {
 		}
 		break;
 	}
+	sharpForget(t, (uint32_t) (page - t->ram) * 4, 2048);
 	jitChanged(t, (uint32_t) (page - t->ram) * 4, 2048);
 }

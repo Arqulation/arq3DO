@@ -235,6 +235,7 @@ struct Tdo {
 	uint8_t ramCode[TDO_RAM_SIZE / 4 + 16];
 	struct TdoDspOp dspOps[0x200];  // by address; kind 0: not worked out
 	bool dspChanged;              // the DSP's program has, since those were worked out
+	struct TdoSharp* sharp;       // NULL: the picture is only the console's own
 	struct DspJit* dspJit;        // its recompiler (dsp-jit.h), or NULL
 	uint32_t rom[TDO_ROM_SIZE / 4], kanji[TDO_ROM_SIZE / 4];
 	bool hasKanji;
@@ -249,6 +250,16 @@ struct Tdo {
 	// Given a line of text for each thing worth telling while testing; NULL: none
 	void (*log)(const char* text);
 };
+
+// The picture at twice the width and height (cel2x.h), and what it is made of: by half words of memory
+struct TdoSharp {
+	uint16_t quad[TDO_RAM_SIZE / 2][4], was[TDO_RAM_SIZE / 2];
+	bool touched[TDO_RAM_SIZE / 2];
+	uint32_t list[TDO_RAM_SIZE / 2], count;   // the ones the cel being drawn has touched
+	uint32_t picture[TDO_MAX_WIDTH * TDO_MAX_HEIGHT * 4];
+};
+void sharpSet(struct Tdo* t, bool on);
+void sharpForget(struct Tdo* t, uint32_t from, uint32_t size);
 
 // ---- tdo.c: the machine
 

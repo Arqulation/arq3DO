@@ -15,6 +15,7 @@
 //               the gun points there (0 to 65535), the stick is held there (0 to 1023). Its buttons are the upper 16 bits of -b's
 //   -F          the pad is the first in the chain, and those come after it
 //   -J          with the recompiler
+//   -2          draws a picture of twice the size as well
 //   -H          a hash of everything a state has, after each field
 //   -t          hashes the memory too at the end, and checks that a state halfway replays the same
 
@@ -49,18 +50,28 @@ static unsigned pressed(int field) {
 
 static void toStderr(const char* text) { fprintf(stderr, "%s\n", text); }
 
-static void picture(const char* name) {
+static void picture(const char* name, const uint32_t* dots, int scale) {
 	FILE* const f = fopen(name, "wb");
 	if (!f) {
 		return;
 	}
-	int const count = tdoWidth(&t) * tdoHeight(&t);
-	fprintf(f, "P6\n%d %d\n255\n", tdoWidth(&t), tdoHeight(&t));
+	int const count = tdoWidth(&t) * tdoHeight(&t) * scale * scale;
+	fprintf(f, "P6\n%d %d\n255\n", tdoWidth(&t) * scale, tdoHeight(&t) * scale);
 	for (int i = 0; i < count; i++) {
-		uint32_t const dot = t.picture[i];
+		uint32_t const dot = dots[i];
 		fwrite((const uint8_t[]) { (uint8_t) (dot >> 16), (uint8_t) (dot >> 8), (uint8_t) dot }, 1, 3, f);
 	}
 	fclose(f);
+}
+
+// With -2, the one at twice the size goes beside it, its name with an x at the end
+static void pictures(const char* name) {
+	picture(name, t.picture, 1);
+	if (t.sharp) {
+		char larger[1040];
+		snprintf(larger, sizeof(larger), "%sx", name);
+		picture(larger, t.sharp->picture, 2);
+	}
 }
 
 static bool loadRom(const char* path, uint32_t* rom, int* which) {
@@ -85,10 +96,10 @@ int main(int argc, char** argv) {
 	const char *disc = NULL, *kanji = NULL, *shot = NULL, *dump = NULL, *sound = NULL, *nvram = NULL, *second = NULL;
 	int secondAt = -1;
 	int fields = 600, every = 0, option;
-	bool replay = false, speed = false, recompiler = false, states = false;
+	bool replay = false, speed = false, recompiler = false, states = false, twice = false;
 	int sample = 0;
 
-	while ((option = getopt(argc, argv, "d:k:n:s:e:m:b:ltSp:a:N:D:JHFP:")) != -1) {
+	while ((option = getopt(argc, argv, "2d:k:n:s:e:m:b:ltSp:a:N:D:JHFP:")) != -1) {
 		switch (option) {
 		case 'd': disc = optarg; break;
 		case 'k': kanji = optarg; break;
@@ -113,6 +124,7 @@ int main(int argc, char** argv) {
 		case 't': replay = true; break;
 		case 'S': speed = true; break;
 		case 'J': recompiler = true; break;
+		case '2': twice = true; break;
 		case 'F': padFirst = true; break;
 		case 'P': {
 			char kind = 0;
@@ -145,6 +157,7 @@ int main(int argc, char** argv) {
 		return 2;
 	}
 	t.padCount = deviceCount + 1;
+	sharpSet(&t, twice);
 	if (recompiler) {
 		jitInit(&t);
 	}
@@ -224,7 +237,7 @@ int main(int argc, char** argv) {
 			if (shot && every && !pass && i % every == 0) {
 				char name[512];
 				snprintf(name, sizeof(name), "%s-%05d.ppm", shot, i);
-				picture(name);
+				pictures(name);
 			}
 		}
 		uint32_t const memory = (uint32_t) crc32(all, (const uint8_t*) t.ram, sizeof(t.ram));
@@ -251,7 +264,7 @@ int main(int argc, char** argv) {
 		fclose(pcm);
 	}
 	if (shot && !every) {
-		picture(shot);
+		pictures(shot);
 	}
 	FILE* const f = dump ? fopen(dump, "wb") : NULL;
 	for (int i = 0; f && i < TDO_RAM_SIZE / 4; i++) {

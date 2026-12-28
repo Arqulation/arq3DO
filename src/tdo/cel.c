@@ -16,6 +16,7 @@
 
 #include "tdo.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 enum {
@@ -1191,6 +1192,8 @@ done:
 }
 
 // An address in the block: as it is, or from the word after it
+#include "cel2x.h"
+
 static uint32_t pointer(struct Tdo* t, uint32_t at, bool absolute) { return load(t, at) + (absolute ? 0 : at + 4); }
 
 void celStart(struct Tdo* t) {
@@ -1251,7 +1254,13 @@ void celRun(struct Tdo* t) {
 			}
 			tdoLog(t, "cel %06x: flags %08x pre %08x %08x pixc %08x at %x,%x hd %x,%x vd %x,%x", at, flags, c->pre0, c->pre1,
 				c->pixc, (unsigned) c->x, (unsigned) c->y, (unsigned) c->hdx, (unsigned) c->hdy, (unsigned) c->vdx, (unsigned) c->vdy);
+			if (t->sharp) {
+				drawCel2x(t, source);
+			}
 			drawCel(t, source);
+			if (t->sharp) {
+				settle2x(t);
+			}
 		}
 		c->running = !(flags & CCB_LAST);
 	}
