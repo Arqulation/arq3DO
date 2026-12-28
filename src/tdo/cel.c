@@ -438,8 +438,20 @@ static inline enum Facing piece(struct Tdo* t, const struct Mixer* m, struct Pix
 
 // Draws the four-sided shape. Which way it faces is found on each line, from the edge on the left: going round
 // clockwise that one goes up. So a twisted shape can have one half drawn and the other left out.
-static inline enum Facing shape(struct Tdo* t, const struct Mixer* m, struct Pixel p, const int x[4], const int y[4]) {
+// o: what outline() has for it
+static inline enum Facing shape(struct Tdo* t, const struct Mixer* m, struct Pixel p, const int x[4], const int y[4],
+		const struct Outline* o) {
 	uint32_t const flags = t->cels.flags;
+	enum Facing result = NOTHING;
+	if (o) {
+		for (int i = 0; i < o->count; i++) {
+			int const row = y[0] + o->piece[i].row;
+			if (row >= 0 && row <= m->bottom) {
+				result = piece(t, m, p, x[0] + o->piece[i].left, x[0] + o->piece[i].right, row, o->piece[i].up, result);
+			}
+		}
+		return result;
+	}
 	if (y[0] == y[1] && x[1] == x[2] && y[2] == y[3] && x[3] == x[0]) {
 		if (x[0] == x[1] || y[0] == y[3]) {
 			return NOTHING;
@@ -453,17 +465,6 @@ static inline enum Facing shape(struct Tdo* t, const struct Mixer* m, struct Pix
 			span(t, m, p, left, right, row);
 		}
 		return DRAWN;
-	}
-	enum Facing result = NOTHING;
-	struct Outline const* const o = outline(x, y);
-	if (o) {
-		for (int i = 0; i < o->count; i++) {
-			int const row = y[0] + o->piece[i].row;
-			if (row >= 0 && row <= m->bottom) {
-				result = piece(t, m, p, x[0] + o->piece[i].left, x[0] + o->piece[i].right, row, o->piece[i].up, result);
-			}
-		}
-		return result;
 	}
 	int top = y[0], bottom = y[0];
 	for (int i = 1; i < 4; i++) {
@@ -621,8 +622,8 @@ static inline int offScreen(const struct Row* r, int count) {
 
 // Draws the pixel that step came to. The first one that would be drawn may end the whole cel, if it faces the wrong
 // way: then it returns false
-static inline bool draw(struct Tdo* t, const struct Mixer* m, struct Row* r, struct Pixel p) {
-	enum Facing const facing = shape(t, m, p, r->cornerX, r->cornerY);
+static inline bool draw(struct Tdo* t, const struct Mixer* m, struct Row* r, struct Pixel p, const struct Outline* o) {
+	enum Facing const facing = shape(t, m, p, r->cornerX, r->cornerY, o);
 	if (facing == WRONG_WAY && r->first && t->cels.flags & CCB_WRONG_WAY_ENDS) {
 		return false;
 	}
@@ -873,10 +874,14 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 					if (r.empty || !step(c, &r)) {
 						continue;
 					}
+					struct Outline const* const o = outline(r.cornerX, r.cornerY);
+					if (o && !o->count) {
+						continue;             // too thin to cover a pixel
+					}
 					if (kind == 1) {
 						p = known(t, &m, &memory, bits(t, &(struct Source) { at }, depth), depth);
 					}
-					if (!p.clear && !draw(t, &m, &r, p)) {
+					if (!p.clear && !draw(t, &m, &r, p, o)) {
 						c->cost += spent;
 						goto done;
 					}
@@ -906,6 +911,10 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 					strip.column++;
 					continue;
 				}
+				struct Outline const* const o = strips ? NULL : outline(r.cornerX, r.cornerY);
+				if (o && !o->count) {
+					continue;
+				}
 				uint32_t v;
 				if (framed) {
 					v = load(t, source + (uint32_t) i * 4) >> (line & 1 ? 0 : 16) & 0xFFFF;
@@ -919,7 +928,7 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 					} else {
 						fillStrip(t, &m, &strip, p, 1);
 					}
-				} else if (!p.clear && !draw(t, &m, &r, p)) {
+				} else if (!p.clear && !draw(t, &m, &r, p, o)) {
 					c->cost += spent;
 					goto done;
 				}
