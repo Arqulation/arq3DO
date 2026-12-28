@@ -5,7 +5,7 @@
 #define TDO_DSP_JIT_H
 
 // The sound DSP's recompiler, laid out like arqSAT's for the Saturn's DSP: dsp-jit.c finds a block's instructions,
-// a64/dsp-backend.c writes the host's code. dsp.c runs what isn't compiled, and is what this has to match.
+// a64/dsp-backend.c or a32/dsp-backend.c writes the host's code. dsp.c runs what isn't compiled, and is what this has to match.
 
 #include "tdo.h"
 
@@ -21,7 +21,11 @@ extern const uint8_t dspShifts[8];
 enum { AT_PC = 0xEE, AT_CLOCK = 0xEF, AT_AUDLOCK = 0x3EB, AT_CLOCK_RELOAD = 0x3EF, AT_OUTPUT = 0x3F0 };
 
 #ifdef TDO_DSP_JIT
+#ifdef __aarch64__
 #include "a64/emit.h"
+#else
+#include "a32/emit.h"
+#endif
 #include <stddef.h>
 
 enum { DSP_BLOCK_STEPS = 64 };
