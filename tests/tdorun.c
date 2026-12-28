@@ -13,6 +13,7 @@
 //   -D FIELD,DISC   opens the tray at this field, and closes it with this disc 120 fields later
 //   -P KIND,X,Y[,FROM,TO]   a mouse, gun or stick before the pad: the mouse moves so much a field (in these fields alone),
 //               the gun points there (0 to 65535), the stick is held there (0 to 1023). Its buttons are the upper 16 bits of -b's
+//   -F          the pad is the first in the chain, and those come after it
 //   -J          with the recompiler
 //   -H          a hash of everything a state has, after each field
 //   -t          hashes the memory too at the end, and checks that a state halfway replays the same
@@ -32,6 +33,7 @@ static struct Tdo t;
 static struct TdoDevice devices[3];  // before the pad
 static int moving[3][2];             // the fields a mouse moves in
 static int deviceCount;
+static bool padFirst;         // the pad comes before the others
 static bool panel;            // an arcade panel in the pad's place
 
 static struct Press { unsigned held; int from, to; } presses[512];
@@ -86,7 +88,7 @@ int main(int argc, char** argv) {
 	bool replay = false, speed = false, recompiler = false, states = false;
 	int sample = 0;
 
-	while ((option = getopt(argc, argv, "d:k:n:s:e:m:b:ltSp:a:N:D:JHP:")) != -1) {
+	while ((option = getopt(argc, argv, "d:k:n:s:e:m:b:ltSp:a:N:D:JHFP:")) != -1) {
 		switch (option) {
 		case 'd': disc = optarg; break;
 		case 'k': kanji = optarg; break;
@@ -111,6 +113,7 @@ int main(int argc, char** argv) {
 		case 't': replay = true; break;
 		case 'S': speed = true; break;
 		case 'J': recompiler = true; break;
+		case 'F': padFirst = true; break;
 		case 'P': {
 			char kind = 0;
 			struct TdoDevice d = { 0 };
@@ -173,10 +176,10 @@ int main(int argc, char** argv) {
 				driveDisc(&t, i == secondAt);
 			}
 			unsigned const held = pressed(i);
-			t.pads[t.padCount - 1].buttons = held & 0xFFFF;
-			t.pads[t.padCount - 1].kind = panel ? TDO_PANEL : TDO_PAD;
+			t.pads[padFirst ? 0 : t.padCount - 1].buttons = held & 0xFFFF;
+			t.pads[padFirst ? 0 : t.padCount - 1].kind = panel ? TDO_PANEL : TDO_PAD;
 			for (int k = 0; k < deviceCount; k++) {
-				struct TdoDevice* const d = &t.pads[k];
+				struct TdoDevice* const d = &t.pads[k + padFirst];
 				bool const moves = devices[k].kind == TDO_MOUSE;
 				d->kind = devices[k].kind;
 				d->buttons = deviceCount == 1 ? held >> 16 : k < 2 ? held >> (16 + 8 * k) & 0xFF : 0;
