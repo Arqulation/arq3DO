@@ -24,7 +24,8 @@ and isn't planned.
    it compiles code in RAM, and leaves the ROM's code and the hardware's registers to the exact CPU, which stays the
    reference. Both give the same pictures, sound and memory. Before it: waiting loops are skipped, decoded instructions
    are kept, and the pixels of a shrunken cel that cover nothing cost little. Cels that lie on their side and
-   walls with a slanted top are drawn a column at a time. Left: 32-bit ARM, about a quarter slower than 64-bit.
+   walls with a slanted top are drawn a column at a time. On 64-bit ARM the sound DSP's program is compiled too
+   (src/tdo/dsp-jit.c). Left: 32-bit ARM, about a quarter slower than 64-bit, where the DSP's program isn't compiled.
 6. **The light gun, mouse and flight stick; then the arcade boards built on the console.** (started: src/tdo/madam.c has
    what each answers the console, as the drivers in the consoles' ROMs and on a disc read it;
    those drivers read all three right, and a light-gun game's menu is played with the gun) The three games of the arcade
