@@ -359,14 +359,15 @@ struct Outline {
 };
 static struct Outline outlines[KEPT];
 
-static const struct Outline* outline(const int x[4], const int y[4]) {
-	uint32_t key = 1u << 18;
+static inline const struct Outline* outline(const int x[4], const int y[4]) {
+	uint32_t key = 1u << 18, all = 0;
 	for (int i = 1; i < 4; i++) {
-		unsigned const dx = (unsigned) (x[i] - x[0] + SMALL), dy = (unsigned) (y[i] - y[0] + SMALL);
-		if (dx >= SMALL * 2 || dy >= SMALL * 2) {
-			return NULL;
-		}
+		uint32_t const dx = (uint32_t) x[i] - (uint32_t) x[0] + SMALL, dy = (uint32_t) y[i] - (uint32_t) y[0] + SMALL;
+		all |= dx | dy;
 		key |= (dx | dy << 3) << (i - 1) * 6;
+	}
+	if (all >= SMALL * 2) {
+		return NULL;
 	}
 	struct Outline* const o = &outlines[key * 0x9E3779B1u >> 24];
 	if (o->key != key) {
