@@ -31,7 +31,8 @@ and isn't planned.
    board start and are played: two have two guns, each with its coin slot, start and service buttons; the third has two
    trackballs, which are mice, and a panel, a device of three bytes (number C0) with both players' coins and starts. The
    board's ROM is half a console's, and is taken to be there twice. A home game finds the
-   flight stick and has it calibrated, and another's pointer follows the mouse. To do: a gun on a PAL console.
+   flight stick and has it calibrated, with its throttle felt in the cockpit,
+   and another is played with the mouse. To do: a gun on a PAL console.
 
 7. **The app of its own.** It builds for 64-bit ARM and x86-64, runs home and arcade discs at the right speed and writes
    the battery's memory to its save file. Not looked at yet: its menus on a screen, 32-bit ARM, Android, and packages.
