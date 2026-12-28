@@ -135,7 +135,9 @@ struct Mixer {
 	bool straight;
 	const uint8_t* shade[2];
 	uint16_t keep, set, own;      // (own: bits that go out as they came in)
-	uint8_t blue;
+	uint8_t blueFrom, blueKeep;   // the lowest bit: from which one it comes, and whether it is there at all
+	uint16_t black;               // what a result of 0 becomes
+	bool all;                     // a source pixel of 0 is drawn, too
 };
 
 static int pitch(uint32_t code) {
@@ -200,7 +202,11 @@ static struct Mixer mixer(struct Tdo* t) {
 	} else {
 		m.set |= ((c->y & 0x8000) | (c->x >> 15 & 1)) & chosen;
 	}
-	m.blue = (c->flags & CCB_PACKED ? cobs >> 20 : c->pre1 >> 12) & 3;
+	unsigned const blue = (c->flags & CCB_PACKED ? cobs >> 20 : c->pre1 >> 12) & 3;
+	m.blueFrom = blue < 2 ? 0 : blue + 2;
+	m.blueKeep = blue > 0;
+	m.black = c->flags & CCB_NO_BLACK ? 0 : 0x0400;
+	m.all = c->flags & CCB_BACKGROUND;
 	return m;
 }
 
@@ -637,18 +643,34 @@ struct Known {
 	bool have[256];
 };
 
+// What is written for a source pixel where the mixer is straight
+static inline uint16_t straightColor(const struct Mixer* m, uint32_t v) {
+	return (uint16_t) ((v & 0xFFFE) | (v >> m->blueFrom & m->blueKeep));
+}
+
+static inline uint32_t straightOut(const struct Mixer* m, uint32_t v, uint32_t out) {
+	return ((out | (out & 0x7FFF ? 0 : m->black)) & m->keep) | m->set | (v & m->own);
+}
+
+static inline uint32_t straight(const struct Mixer* m, uint32_t v) {
+	uint32_t const color = straightColor(m, v);
+	const uint8_t* const shade = m->shade[color >> 15];
+	return straightOut(m, v, !shade ? color :
+		(color & 0x8000u) | (uint32_t) shade[color >> 10 & 31] << 10 | (uint32_t) shade[color >> 5 & 31] << 5 | shade[color & 31]);
+}
+
+// So many words of memory in one piece, or NULL
+static inline uint32_t* piece32(struct Tdo* t, uint32_t address, int count) {
+	uint32_t* const first = tdoRam(t, address);
+	return tdoRam(t, address + (uint32_t) (count - 1) * 4) - first == count - 1 ? first : NULL;
+}
+
 static inline struct Pixel known(struct Tdo* t, const struct Mixer* m, struct Known* k, uint32_t v, int depth) {
 	if (depth <= 8 && k->have[v]) {
 		return k->pixel[v];
 	}
 	if (m->straight) {
-		uint16_t const color = lowBlue(v, m->blue);
-		const uint8_t* const shade = m->shade[color >> 15];
-		uint32_t const out = !shade ? color :
-			(color & 0x8000u) | (uint32_t) shade[color >> 10 & 31] << 10 | (uint32_t) shade[color >> 5 & 31] << 5 | shade[color & 31];
-		bool const black = !(out & 0x7FFF) && !(t->cels.flags & CCB_NO_BLACK);
-		return (struct Pixel) { .color = color, .mixed = (uint16_t) (((out | (black ? 0x0400 : 0)) & m->keep) | m->set | (v & m->own)),
-			.clear = !(v & 0x7FFF) && !(t->cels.flags & CCB_BACKGROUND) };
+		return (struct Pixel) { .color = straightColor(m, v), .mixed = (uint16_t) straight(m, v), .clear = !(v & 0x7FFF) && !m->all };
 	}
 	struct Pixel p = decode(t, v);
 	if (!m->reads[p.color >> 15]) {
@@ -706,6 +728,78 @@ static inline void fillStrip(struct Tdo* t, const struct Mixer* m, struct Strip*
 	}
 }
 
+// A row of 16-bit pixels from a word on (from its lower half if odd), on an upright strip whose places 32 bits hold
+static void stretchRow(struct Tdo* t, const struct Mixer* m, const struct Strip* s, uint32_t source, bool framed, int half,
+		int first, int width) {
+	uint32_t at = (uint32_t) s->at << 4;    // (pixels that are skipped take no place)
+	int left = (int32_t) at >> 20, drawn = 0;
+	for (int i = first; i < width && left <= m->right; i++) {
+		int const from = left < 0 ? 0 : left, next = (int32_t) (at += (uint32_t) s->step) >> 20;
+		int const to = next > m->right ? m->right + 1 : next;
+		left = next;
+		if (from >= to) {
+			continue;
+		}
+		uint32_t const v = (framed ? load(t, source + (uint32_t) i * 4) >> half : load(t, source + (uint32_t) i * 2) >> (~((source >> 1) + (uint32_t) i) & 1) * 16) & 0xFFFF;
+		if (!(v & 0x7FFF) && !m->all) {
+			continue;
+		}
+		uint32_t const out = straight(m, v);
+		for (int y = s->top; y < s->bottom; y++) {
+			unsigned const lower = y & 1 ? 0 : 16;
+			uint32_t const line = m->writeBase + (uint32_t) ((y >> 1) * m->writePitch) * 4;
+			for (int x = from; x < to; x++) {
+				uint32_t* const word = tdoRam(t, line + (uint32_t) x * 4);
+				*word = (*word & 0xFFFF0000u >> lower) | out << lower;
+			}
+		}
+		drawn += (to - from) * (s->bottom - s->top);
+	}
+	t->cels.cost += drawn * COST_WRITE;
+}
+
+// The same for pixels in their own size: a line at once. Says no if the memory isn't in one piece, or is its own source
+static bool copyStraight(struct Tdo* t, const struct Mixer* m, uint32_t source, bool framed, int half, uint32_t here,
+		unsigned lower, int count) {
+	unsigned const odd = framed ? 0 : source >> 4 & 1;
+	int const words = framed ? count : (int) (count + odd + 1) >> 1;
+	const uint32_t* const from = piece32(t, framed ? source : source >> 3, words);
+	uint32_t* const to = piece32(t, here, count);
+	if (!from || !to || (from < to + count && to < from + words)) {
+		return false;
+	}
+	uint16_t v[0x800], out[0x800];
+	if (framed) {
+		for (int i = 0; i < count; i++) {
+			v[i] = (uint16_t) (from[i] >> half);
+		}
+	} else {
+		for (int i = 0; i < count; i++) {
+			unsigned const at = (unsigned) i + odd;
+			v[i] = (uint16_t) (from[at >> 1] >> (~at & 1) * 16);
+		}
+	}
+	if (m->shade[0] || m->shade[1]) {
+		for (int i = 0; i < count; i++) {
+			out[i] = (uint16_t) straight(m, v[i]);
+		}
+	} else {
+		struct Mixer const n = *m;
+		for (int i = 0; i < count; i++) {
+			out[i] = (uint16_t) straightOut(&n, v[i], straightColor(&n, v[i]));
+		}
+	}
+	uint32_t const keep = 0xFFFF0000u >> lower, all = m->all;
+	int drawn = 0;
+	for (int i = 0; i < count; i++) {
+		uint32_t const draws = (v[i] & 0x7FFFu) | all ? 0xFFFFFFFFu : 0;
+		to[i] = (to[i] & (keep | ~draws)) | ((uint32_t) out[i] << lower & draws);
+		drawn -= (int) draws;
+	}
+	t->cels.cost += drawn * COST_WRITE;
+	return true;
+}
+
 // Pixels of a cel in its own size, each on one of the screen's: from column x of line y on. Their source is at so many
 // bits, or a word for each if it is laid out as a frame buffer (and then half says which of a word's two lines)
 static void copyRow(struct Tdo* t, const struct Mixer* m, struct Known* k, uint32_t source, bool framed, int half, int depth,
@@ -717,6 +811,10 @@ static void copyRow(struct Tdo* t, const struct Mixer* m, struct Known* k, uint3
 	unsigned const lower = y & 1 ? 0 : 16;
 	uint32_t const there = m->readBase + (uint32_t) ((y >> 1) * m->readPitch + x) * 4;
 	uint32_t const here = m->writeBase + (uint32_t) ((y >> 1) * m->writePitch + x) * 4;
+	if (m->straight && (framed || !(source & 15)) &&
+			copyStraight(t, m, source + (uint32_t) from * (framed ? 4 : 16), framed, half, here + (uint32_t) from * 4, lower, to - from)) {
+		return;
+	}
 	uint32_t const keep = 0xFFFF0000u >> lower;
 	int drawn = 0, mixed = 0;
 	for (int i = from; i < to; i++) {
@@ -890,11 +988,15 @@ static void drawCel(struct Tdo* t, uint32_t source) {
 			source = next;
 		} else {
 			int const skipped = r.skip < width ? r.skip : width;
-			bool const atOnce = r.empty || strip.own;
+			bool const stretched = upright && !strip.own && m.straight && r.near >= width;
+			bool const atOnce = r.empty || strip.own || stretched;
 			spent += COST_SOURCE * (atOnce ? width : skipped);
 			if (strip.own && !r.empty) {
 				uint32_t const at = framed ? source + (uint32_t) skipped * 4 : (source << 3) + (uint32_t) (skipped * depth);
 				copyRow(t, &m, &memory, at, framed, line & 1 ? 0 : 16, depth, stripEdge(&strip, 0), strip.top, width - skipped);
+			}
+			if (stretched && !r.empty) {
+				stretchRow(t, &m, &strip, source, framed, line & 1 ? 0 : 16, skipped, width);
 			}
 			for (int i = atOnce ? width : skipped; i < width; i++) {
 				int const off = strips ? 0 : offScreen(&r, width - i);
