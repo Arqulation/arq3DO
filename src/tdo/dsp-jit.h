@@ -28,7 +28,7 @@ enum { AT_PC = 0xEE, AT_CLOCK = 0xEF, AT_AUDLOCK = 0x3EB, AT_CLOCK_RELOAD = 0x3E
 #endif
 #include <stddef.h>
 
-enum { DSP_BLOCK_STEPS = 64 };
+enum { DSP_BLOCK_STEPS = 64, DSP_WAYS = 8 };
 enum DspFlags { FLAGS_NONE, FLAGS_CARRY, FLAGS_ALL };
 
 struct DspStep {
@@ -37,26 +37,31 @@ struct DspStep {
 	uint8_t flags;                // which of its flags anything reads
 };
 
-enum DspEnd { END_THERE, END_IF, END_ASLEEP };
+enum DspEnd { END_THERE, END_IF, END_ASLEEP, END_CALL, END_RETURN };
 
 struct DspPlan {
 	struct DspStep step[DSP_BLOCK_STEPS];
 	int count, words;
 	enum DspEnd end;
 	uint32_t op;                  // END_IF: the branch
-	uint16_t next, to;            // where it goes on, and where if the branch is taken
+	uint16_t next, to;            // where it goes on, and where if the branch is taken or the call is made
 };
 
 struct DspBlock {
 	uint64_t base;                // where the registers have to be
 	const void* code;
 	uint16_t words;
-	uint8_t runs, moves;
+};
+
+// An instruction where blocks start: one for each place of the registers, as the voices that share a routine have their own
+struct DspPlace {
+	uint8_t runs, moves, count;
 	bool refused;
+	struct DspBlock blocks[DSP_WAYS];
 };
 
 struct DspJit {
-	struct DspBlock blocks[0x200];
+	struct DspPlace places[0x200];
 	uint8_t *code, *first;        // the code memory, and where the blocks start in it
 	size_t size;
 	struct Emitter e;

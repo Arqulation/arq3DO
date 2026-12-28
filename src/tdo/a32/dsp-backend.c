@@ -279,6 +279,26 @@ const void* backendDspCompile(struct DspJit* jit, const struct DspPlan* p) {
 		aMovI(e, R1, p->next);
 		aDpI(e, C_AL, D_CMP, true, 0, R0, 0);
 		aMovw(e, C_NE, R1, p->to);
+	} else if (p->end == END_CALL || p->end == END_RETURN) {
+		// r3: the place in the stack, r1 the way on
+		aLdrb(e, R2, R_DSP, AT(depth));
+		if (p->end == END_CALL) {
+			aAddI(e, R3, R_DSP, AT(stack), R12);
+			aDpR(e, C_AL, D_ADD, false, R3, R3, R2, S_LSL, 1);
+			aMovI(e, R1, p->next);
+			aMemH(e, false, H_HALF, R1, R3, 0);
+			aDpI(e, C_AL, D_ADD, false, R2, R2, 1);
+			aDpI(e, C_AL, D_AND, false, R2, R2, 3);
+			aMovI(e, R1, p->to);
+		} else {
+			aDpI(e, C_AL, D_SUB, false, R2, R2, 1);
+			aDpI(e, C_AL, D_AND, false, R2, R2, 3);
+			aAddI(e, R3, R_DSP, AT(stack), R12);
+			aDpR(e, C_AL, D_ADD, false, R3, R3, R2, S_LSL, 1);
+			aMemH(e, true, H_HALF, R1, R3, 0);
+			aUbfx(e, R1, R1, 0, 9);
+		}
+		aStrb(e, R2, R_DSP, AT(depth));
 	} else {
 		aMovI(e, R1, p->next);
 	}

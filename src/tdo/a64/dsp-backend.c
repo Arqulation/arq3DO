@@ -267,6 +267,26 @@ const void* backendDspCompile(struct DspJit* jit, const struct DspPlan* p) {
 		aMovImm(e, 2, p->to);
 		aDpImm(e, A_SUBS_IMM, ZR, 0, 0);
 		aCsel(e, 1, 2, 1, C_NE);
+	} else if (p->end == END_CALL || p->end == END_RETURN) {
+		// w3: the place in the stack, w1 the way on
+		aLdrb(e, 2, R_DSP, AT(depth));
+		if (p->end == END_CALL) {
+			aAddImmX(e, 3, R_DSP, AT(stack));
+			aDp(e, A_ADD | W64, 3, 3, 2, S_LSL, 1);
+			aMovImm(e, 1, p->next);
+			aStrh(e, 1, 3, 0);
+			aDpImm(e, A_ADD_IMM, 2, 2, 1);
+			logic(e, A_AND_IMM, 2, 2, 3);
+			aMovImm(e, 1, p->to);
+		} else {
+			aDpImm(e, A_SUB_IMM, 2, 2, 1);
+			logic(e, A_AND_IMM, 2, 2, 3);
+			aAddImmX(e, 3, R_DSP, AT(stack));
+			aDp(e, A_ADD | W64, 3, 3, 2, S_LSL, 1);
+			aLdrh(e, 1, 3, 0);
+			logic(e, A_AND_IMM, 1, 1, 0x1FF);
+		}
+		aStrb(e, 2, R_DSP, AT(depth));
 	} else {
 		aMovImm(e, 1, p->next);
 	}

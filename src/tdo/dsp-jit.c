@@ -5,8 +5,8 @@
 // The sound DSP's recompiler: the part for every host.
 //
 // A block starts at any instruction and holds for one place of the registers. It goes on through instructions that move
-// them, and ends with a branch, with sleep, or before an instruction that is left to dsp.c: one whose operands' addresses
-// are kept in memory, calls and returns, and what reads or sets the counters. Each word of it is a tick, so it only runs
+// them, and ends with a branch, a call, a return, with sleep, or before an instruction that is left to dsp.c: one whose
+// operands' addresses are kept in memory, a jump to the accumulator, and what reads or sets the counters. Each word of it is a tick, so it only runs
 // where that many are left. When a word of the program changes, all blocks are thrown away.
 
 #include "dsp-jit.h"
@@ -16,7 +16,7 @@
 #include <sys/mman.h>
 
 #ifndef DSP_JIT_WARM
-#define DSP_JIT_WARM 8             // runs before an instruction gets a block
+#define DSP_JIT_WARM 8             // runs before an instruction gets blocks
 #endif
 enum { CODE_SIZE = 256 << 10, WARM = DSP_JIT_WARM, MOVES = 32 };
 
@@ -48,7 +48,7 @@ void dspJitDeinit(struct Tdo* t) {
 
 void dspJitFlush(struct Tdo* t) {
 	if (t->dspJit) {
-		memset(t->dspJit->blocks, 0, sizeof(t->dspJit->blocks));
+		memset(t->dspJit->places, 0, sizeof(t->dspJit->places));
 		t->dspJit->e.p = t->dspJit->first;
 	}
 }
@@ -93,17 +93,22 @@ static void plan(const struct TdoDsp* d, struct DspPlan* p) {
 				p->to = to;
 			} else if (what == 1) {
 				s->o.next = to;
+			} else if (what == 2) {
+				p->end = END_CALL;
+				p->to = to;
+			} else if (!what && (op >> 7 & 7) == 4) {
+				p->end = END_RETURN;
 			} else if (!what && (op >> 7 & 7) == 7) {
 				p->end = END_ASLEEP;
 			} else if ((!what && (op >> 7 & 7) == 2) || what == 5) {
 				dspBases(base, op);
 				memcpy(s->base, base, sizeof(base));
-			} else if (what == 3 || (!what && (op >> 7 & 7) != 1 && (op >> 7 & 7) != 4)) {
+			} else if (what == 3 || (!what && (op >> 7 & 7) != 1)) {
 				s->o.kind = NOT_YET;  // it does nothing
 			} else {
 				break;
 			}
-			if (which || what == 1 || p->end == END_ASLEEP) {
+			if (what == 1 || p->end != END_THERE) {
 				p->words += s->o.words;
 				pc = s->o.next;
 				break;
@@ -134,30 +139,38 @@ static uint64_t bases(const struct TdoDsp* d) {
 int dspJitRun(struct Tdo* t, int left) {
 	struct DspJit* const jit = t->dspJit;
 	struct TdoDsp* const d = &t->dsp;
-	struct DspBlock* b = &jit->blocks[d->pc];
-	if (b->code && b->base != bases(d)) {
-		// One that is run with the registers in ever new places isn't worth it
-		b->code = NULL;
-		b->refused = ++b->moves > MOVES;
+	struct DspPlace* const at = &jit->places[d->pc];
+	uint64_t const base = bases(d);
+	struct DspBlock* b = at->blocks;
+	struct DspBlock* const end = b + at->count;
+	while (b < end && b->base != base) {
+		b++;
 	}
-	if (!b->code) {
-		if (b->refused || ++b->runs < WARM) {
+	if (b == end) {
+		if (at->refused || (at->runs < WARM && ++at->runs < WARM)) {
 			return 0;
 		}
-		b->runs = WARM - 1;
+		if (at->count == DSP_WAYS) {
+			// One that is run with the registers in ever new places isn't worth it
+			b = &at->blocks[at->moves % DSP_WAYS];
+			if (++at->moves > MOVES) {
+				at->refused = true;
+				return 0;
+			}
+		}
 		struct DspPlan p;
 		plan(d, &p);
 		if (!p.words) {
-			b->refused = true;
+			at->refused = true;
 			return 0;
 		}
-		b->code = backendDspCompile(jit, &p);
-		if (!b->code) {
+		const void* const code = backendDspCompile(jit, &p);
+		if (!code) {
 			dspJitFlush(t);
 			return 0;
 		}
-		b->base = bases(d);
-		b->words = (uint16_t) p.words;
+		*b = (struct DspBlock) { .base = base, .code = code, .words = (uint16_t) p.words };
+		at->count += b == end && at->count < DSP_WAYS;
 	}
 	int const words = b->words;
 	if (words > left) {
