@@ -368,6 +368,14 @@ static void control(struct Tdo* t, uint32_t op) {
 			case 1:
 				d->pc = d->acc >> 4 & CODE_MASK;
 				break;
+			case 2:
+				// Where the registers are: eight words of the DSP's own memory that a program has to itself. The programs on
+				// the discs use the fourth to the tenth, and store to them all, and the next program's words follow the
+				// eight. (Which of the two fours comes first makes no difference to them.)
+				for (unsigned i = 0; i < 4; i++) {
+					d->base[i] = (0x100 | (op & 0x3F) << 2) ^ (i & 1) << 2;
+				}
+				break;
 			case 4:
 				d->depth = (d->depth - 1) & 3;
 				d->pc = d->stack[d->depth] & CODE_MASK;
