@@ -246,7 +246,9 @@ void retro_run(void) {
 	input_poll_cb();
 	bool updated = false;
 	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
-		bool const was = tdo.sharp;
+		// (A frontend may say so only once, and the values kept from before are asked about again)
+		optionsForget();
+		bool const was = tdo.sharp != NULL;
 		readOptions();
 		if (was != (tdo.sharp != NULL)) {
 			struct retro_system_av_info info;

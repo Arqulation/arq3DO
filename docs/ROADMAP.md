@@ -42,6 +42,11 @@ and isn't planned.
    AppImages for both and an APK for 64-bit Android. It runs on 32-bit ARM too, at three quarters of the speed, but isn't
    packaged for it. Not looked at yet: the APK on Android.
 
+8. **The picture at twice the size.** (src/tdo/cel2x.h; the Resolution option, off by default) Cels are drawn a second time
+   at twice the width and height, for the picture alone: the console's memory, timing and states don't know of it. 3D games
+   gain most; films, and what a game draws with the CPU, stay as they are. In the slowest second of three such games the big
+   cores of a fast handheld keep well above full speed, small ones come to between 63 and 96%.
+
 ## Not known yet
 
 Each of these is a guess in the code, marked there, until a test settles it.
