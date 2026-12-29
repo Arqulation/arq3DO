@@ -256,6 +256,9 @@ struct TdoSharp {
 	uint16_t quad[TDO_RAM_SIZE / 2][4], was[TDO_RAM_SIZE / 2];
 	bool touched[TDO_RAM_SIZE / 2];
 	uint32_t list[TDO_RAM_SIZE / 2], count;   // the ones the cel being drawn has touched
+	// Where the cel being drawn writes and reads: the half words of the screen's corner, if all it reaches is in one piece
+	uint32_t writeAt, readAt;
+	bool straight;
 	uint32_t picture[TDO_MAX_WIDTH * TDO_MAX_HEIGHT * 4];
 };
 void sharpSet(struct Tdo* t, bool on);
@@ -270,6 +273,8 @@ int tdoHeight(const struct Tdo* t);
 double tdoFieldRate(const struct Tdo* t);
 size_t tdoStateSize(void);
 void tdoSaveState(const struct Tdo* t, void* data);
+// (The picture at twice the size keeps what it has for memory that is as it was: that is what running ahead wants.
+// After going somewhere else entirely, sharpForget)
 bool tdoLoadState(struct Tdo* t, const void* data, size_t size);
 // Something else has the memory for so many ticks, and the CPU waits
 static inline void tdoBus(struct Tdo* t, int ticks) { t->cpu.time += ticks; }

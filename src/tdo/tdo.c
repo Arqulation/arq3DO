@@ -265,7 +265,6 @@ bool tdoLoadState(struct Tdo* t, const void* data, size_t size) {
 		s->fifo[i].first &= 7;
 		s->fifo[i].count = s->fifo[i].count > 8 ? 8 : s->fifo[i].count;
 	}
-	sharpForget(t, 0, TDO_RAM_SIZE);
 	tdoMemorySet(t);
 	// Everything due soon after now, and nothing long before it
 	int64_t* const times[] = { &t->cpu.time, &t->clio.timerAt, &t->video.lineAt, &s->sampleAt, &t->madam.playerAt, &t->madam.expansionAt, &d->statusAt, &d->sectorAt };

@@ -261,19 +261,20 @@ void controlsRead(struct Tdo* t, retro_input_state_t state) {
 
 void controlsDraw(struct Tdo* t) {
 	static const uint32_t colors[TDO_PORTS] = { 0xFF3030, 0x30FF30, 0x4080FF, 0xFFFF30, 0xFF30FF, 0x30FFFF, 0xFF9030, 0xFFFFFF };
-	int const width = tdoWidth(t), height = tdoHeight(t);
+	int const scale = t->sharp ? 2 : 1, width = tdoWidth(t) * scale, height = tdoHeight(t) * scale;
+	uint32_t* const picture = t->sharp ? t->sharp->picture : t->picture;
 	for (int i = 0; crosshair && i < t->padCount; i++) {
 		const struct TdoDevice* const d = &t->pads[i];
 		if (d->kind != TDO_GUN || d->off) {
 			continue;
 		}
 		int const x = d->x * width >> 16, y = d->y * height >> 16;
-		for (int j = -5; j <= 5; j++) {
+		for (int j = -5 * scale; j <= 5 * scale; j++) {
 			if (j && x + j >= 0 && x + j < width) {
-				t->picture[y * width + x + j] = colors[i];
+				picture[y * width + x + j] = colors[i];
 			}
 			if (j && y + j >= 0 && y + j < height) {
-				t->picture[(y + j) * width + x] = colors[i];
+				picture[(y + j) * width + x] = colors[i];
 			}
 		}
 	}

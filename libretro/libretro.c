@@ -38,6 +38,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Recompiler: fastest. Interpreter: runs the game one instruction at a time, with the same timing and results and no generated code; slower, for systems that don't allow generated code.",
 		NULL, "system", { { "recompiler", "Recompiler" }, { "interpreter", "Interpreter" }, { NULL, NULL } }, "recompiler" },
 #endif
+	{ "arq_3do_resolution", "Resolution", NULL,
+		"2x draws the shapes games are made of at twice the width and height: slanted edges and textures of 3D games get sharper. Films, and what a game draws dot by dot, stay as they are. It takes a fast device.",
+		NULL, "video", { { "1x", NULL }, { "2x", NULL }, { NULL, NULL } }, "1x" },
 	{ "arq_3do_pads", "Controllers", NULL,
 		"How many are plugged in, each into the one before it. Some games are for more than two.",
 		NULL, "input", { { "1", NULL }, { "2", NULL }, { "3", NULL }, { "4", NULL }, { "5", NULL }, { "6", NULL }, { "7", NULL }, { "8", NULL },
@@ -59,6 +62,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 };
 static struct retro_core_option_v2_category categories[] = {
 	{ "system", "System", "The console." },
+	{ "video", "Video", "The picture." },
 	{ "input", "Input", "The controllers." },
 	{ NULL, NULL, NULL },
 };
@@ -74,6 +78,7 @@ static void readOptions(void) {
 	} else if (!recompiler) {
 		jitDeinit(&tdo);
 	}
+	sharpSet(&tdo, optionIs(environ_cb, "arq_3do_resolution", "2x"));
 }
 
 // --- Discs, and swapping them
@@ -204,7 +209,10 @@ void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb) { audio_batch_c
 void retro_set_input_poll(retro_input_poll_t cb) { input_poll_cb = cb; }
 void retro_set_input_state(retro_input_state_t cb) { input_state_cb = cb; }
 void retro_init(void) {}
-void retro_deinit(void) { jitDeinit(&tdo); }
+void retro_deinit(void) {
+	jitDeinit(&tdo);
+	sharpSet(&tdo, false);
+}
 unsigned retro_api_version(void) { return RETRO_API_VERSION; }
 void retro_set_controller_port_device(unsigned port, unsigned device) {
 	controlsDevice(port, device);
@@ -222,10 +230,11 @@ void retro_get_system_info(struct retro_system_info* info) {
 
 void retro_get_system_av_info(struct retro_system_av_info* info) {
 	memset(info, 0, sizeof(*info));
-	info->geometry.base_width = tdoWidth(&tdo);
-	info->geometry.base_height = tdoHeight(&tdo);
-	info->geometry.max_width = TDO_MAX_WIDTH;
-	info->geometry.max_height = TDO_MAX_HEIGHT;
+	int const scale = tdo.sharp ? 2 : 1;
+	info->geometry.base_width = tdoWidth(&tdo) * scale;
+	info->geometry.base_height = tdoHeight(&tdo) * scale;
+	info->geometry.max_width = TDO_MAX_WIDTH * 2;
+	info->geometry.max_height = TDO_MAX_HEIGHT * 2;
 	info->geometry.aspect_ratio = 4.0f / 3.0f;
 	info->timing.fps = tdoFieldRate(&tdo);
 	info->timing.sample_rate = TDO_SAMPLE_RATE;
@@ -237,13 +246,21 @@ void retro_run(void) {
 	input_poll_cb();
 	bool updated = false;
 	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
+		bool const was = tdo.sharp;
 		readOptions();
+		if (was != (tdo.sharp != NULL)) {
+			struct retro_system_av_info info;
+			retro_get_system_av_info(&info);
+			environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &info.geometry);
+		}
 	}
 	controlsRead(&tdo, input_state_cb);
 	tdoRunField(&tdo);
 	controlsDraw(&tdo);
 	audio_batch_cb(tdo.samples, tdo.sampleCount);
-	video_cb(tdo.picture, tdoWidth(&tdo), tdoHeight(&tdo), tdoWidth(&tdo) * sizeof(uint32_t));
+	int const scale = tdo.sharp ? 2 : 1;
+	size_t const width = tdoWidth(&tdo) * scale;
+	video_cb(tdo.sharp ? tdo.sharp->picture : tdo.picture, width, tdoHeight(&tdo) * scale, width * sizeof(uint32_t));
 }
 
 // --- The ROMs, by their contents whatever the files are called
@@ -368,7 +385,17 @@ bool retro_serialize(void* data, size_t size) {
 	return true;
 }
 
-bool retro_unserialize(const void* data, size_t size) { return loaded && tdoLoadState(&tdo, data, size); }
+bool retro_unserialize(const void* data, size_t size) {
+	if (!loaded || !tdoLoadState(&tdo, data, size)) {
+		return false;
+	}
+	// (Running ahead comes back to nearly the same moment every frame)
+	int context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context) || context == RETRO_SAVESTATE_CONTEXT_NORMAL) {
+		sharpForget(&tdo, 0, TDO_RAM_SIZE);
+	}
+	return true;
+}
 
 void retro_cheat_reset(void) {}
 void retro_cheat_set(unsigned index, bool enabled, const char* code) { (void) index, (void) enabled, (void) code; }

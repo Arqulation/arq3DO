@@ -115,6 +115,13 @@ static void colors(const uint32_t* clut, const uint32_t* from, bool upper, uint3
 	}
 #undef LOOK_UP
 }
+#else
+static void colors(const uint32_t* clut, const uint32_t* from, int shift, uint32_t* out, int width) {
+	for (int x = 0; x < width; x++) {
+		uint32_t const dot = from[x] >> shift;
+		out[x] = (clut[dot >> 10 & 31] & 0xFF0000) | (clut[dot >> 5 & 31] & 0x00FF00) | (clut[dot & 31] & 0x0000FF);
+	}
+}
 #endif
 
 static void drawLine(struct Tdo* t, uint32_t* out) {
@@ -138,41 +145,45 @@ static void drawLine(struct Tdo* t, uint32_t* out) {
 	int const shift = v->row & 1 ? 0 : 16;
 	uint32_t const* const from = tdoRam(t, row);
 	bool const whole = tdoRam(t, row + (width - 1) * 4) == from + width - 1;    // (or it goes past the end of the memory)
-#ifdef __ARM_NEON
 	if (whole) {
 		colors(v->clut, from, shift, out, width);
 		return;
 	}
-#endif
 	for (int x = 0; x < width; x++) {
-		uint32_t const dot = (whole ? from[x] : *tdoRam(t, row + x * 4)) >> shift;
+		uint32_t const dot = *tdoRam(t, row + x * 4) >> shift;
 		out[x] = (v->clut[dot >> 10 & 31] & 0xFF0000) | (v->clut[dot >> 5 & 31] & 0x00FF00) | (v->clut[dot & 31] & 0x0000FF);
 	}
 }
 
 // The line's two at twice the width
-static void drawLine2x(struct Tdo* t, const uint32_t* plain, uint32_t* out) {
+static void drawLine2x(struct Tdo* t, uint32_t* out) {
 	struct TdoVideo* const v = &t->video;
-	int const width = tdoWidth(t);
-	for (int x = 0; x < width * 4; x++) {
-		out[x] = plain[x % (width * 2) / 2];
-	}
+	const struct TdoSharp* const s = t->sharp;
+	int width = tdoWidth(t);
+	int const full = width * 2;
 	static const uint16_t pitches[8] = { 320, 384, 512, 640, 1024, 320, 320, 320 };
-	int const pitch = pitches[v->control >> 23 & 7], edge = pitch < width ? (width - pitch) / 2 : 0;
-	if (!v->running || !(v->control & VDL_VIDEO) || !(t->madam.mctl & MCTL_VIDEO)) {
+	int const pitch = pitches[v->control >> 23 & 7], edge = pitch < width ? width - pitch : 0;
+	bool const shown = v->running && v->control & VDL_VIDEO && t->madam.mctl & MCTL_VIDEO;
+	if (edge || !shown) {
+		memset(out, 0, (size_t) full * 2 * sizeof(*out));
+	}
+	if (!shown) {
 		return;
 	}
-	for (int x = 0; x < width - edge * 2; x++) {
-		uint32_t const at = (uint32_t) (tdoRam(t, v->current + (uint32_t) ((v->row >> 1) * pitch + x) * 4) - t->ram) * 2 + (v->row & 1);
-		if (t->sharp->was[at] != (uint16_t) (t->ram[at >> 1] >> (at & 1 ? 0 : 16))) {
-			continue;
-		}
-		for (int i = 0; i < 4; i++) {
-			uint32_t const dot = t->sharp->quad[at][i];
-			out[(i >> 1) * width * 2 + (edge + x) * 2 + (i & 1)] =
-				(v->clut[dot >> 10 & 31] & 0xFF0000) | (v->clut[dot >> 5 & 31] & 0x00FF00) | (v->clut[dot & 31] & 0x0000FF);
-		}
+	width -= edge;
+	// The two lines beside each other, as two of the console's are in memory
+	uint32_t both[TDO_MAX_WIDTH * 2];
+	int const shift = v->row & 1 ? 0 : 16;
+	for (int x = 0; x < width; x++) {
+		uint32_t const* const word = tdoRam(t, v->current + (uint32_t) ((v->row >> 1) * pitch + x) * 4);
+		uint32_t const at = (uint32_t) (word - t->ram) * 2 + (v->row & 1), plain = *word >> shift & 0xFFFF;
+		const uint16_t* const quad = s->quad[at];
+		bool const sharp = s->was[at] == plain;
+		both[x * 2] = sharp ? (uint32_t) quad[0] << 16 | quad[2] : plain << 16 | plain;
+		both[x * 2 + 1] = sharp ? (uint32_t) quad[1] << 16 | quad[3] : plain << 16 | plain;
 	}
+	colors(v->clut, both, 16, out + edge, width * 2);
+	colors(v->clut, both, 0, out + full + edge, width * 2);
 }
 
 void videoLine(struct Tdo* t) {
@@ -211,7 +222,7 @@ void videoLine(struct Tdo* t) {
 	if (shown >= 0 && shown < tdoHeight(t)) {
 		drawLine(t, &t->picture[shown * tdoWidth(t)]);
 		if (t->sharp) {
-			drawLine2x(t, &t->picture[shown * tdoWidth(t)], &t->sharp->picture[shown * tdoWidth(t) * 4]);
+			drawLine2x(t, &t->sharp->picture[shown * tdoWidth(t) * 4]);
 		}
 	}
 	if (v->running) {

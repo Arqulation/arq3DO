@@ -251,6 +251,7 @@ int main(int argc, char** argv) {
 			}
 			if (replay) {
 				tdoLoadState(&t, state, tdoStateSize());
+				sharpForget(&t, 0, TDO_RAM_SIZE);
 				all = 0;
 			}
 		}

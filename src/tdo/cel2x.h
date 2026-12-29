@@ -35,35 +35,90 @@ static inline uint16_t* open2x(struct Tdo* t, uint32_t at) {
 	return s->quad[at];
 }
 
-// Half words are counted along a line by two: the other line of the pair is between them. False: the line isn't in
-// one piece, as it goes past the end of memory
-static inline bool line2x(struct Tdo* t, uint32_t base, int pitch, int left, int right, int y, uint32_t* first) {
-	*first = quadAt(t, base, pitch, left, y);
-	return quadAt(t, base, pitch, right, y) == *first + (uint32_t) (right - left) * 2;
+static bool plane2x(struct Tdo* t, const struct Mixer* m, uint32_t base, int pitch, uint32_t* at) {
+	int const bottom = m->bottom | 1;
+	*at = quadAt(t, base, pitch, 0, 0);
+	return quadAt(t, base, pitch, m->right, bottom) == *at + (uint32_t) ((bottom >> 1) * pitch + m->right) * 2 + 1;
 }
 
-static void span2x(struct Tdo* t, const struct Mixer* m, struct Pixel p, int left, int right, int y) {
+static inline uint32_t writes2x(struct Tdo* t, const struct Mixer* m, int x, int y) {
+	return t->sharp->straight ? t->sharp->writeAt + (uint32_t) ((y >> 1) * m->writePitch + x) * 2 + (y & 1) :
+		quadAt(t, m->writeBase, m->writePitch, x, y);
+}
+
+static inline uint32_t reads2x(struct Tdo* t, const struct Mixer* m, int x, int y) {
+	return t->sharp->straight ? t->sharp->readAt + (uint32_t) ((y >> 1) * m->readPitch + x) * 2 + (y & 1) :
+		quadAt(t, m->readBase, m->readPitch, x, y);
+}
+
+static inline void span2x(struct Tdo* t, const struct Mixer* m, struct Pixel p, int left, int right, int y) {
 	struct TdoSharp* const s = t->sharp;
-	bool const reads = m->reads[p.color >> 15];
 	left = left < 0 ? 0 : left;
 	right = right > m->right * 2 + 1 ? m->right * 2 + 2 : right;
-	if (left >= right) {
+	int const half = (y & 1) * 2;
+	if (!m->reads[p.color >> 15]) {
+		for (int x = left; x < right; ) {
+			uint16_t* const two = open2x(t, writes2x(t, m, x >> 1, y >> 1)) + half;
+			if (!(x & 1) && x + 1 < right) {
+				two[0] = two[1] = p.mixed;
+				x += 2;
+			} else {
+				two[x++ & 1] = p.mixed;
+			}
+		}
 		return;
 	}
-	uint32_t to, from = 0;
-	bool const whole = line2x(t, m->writeBase, m->writePitch, left >> 1, (right - 1) >> 1, y >> 1, &to) &&
-		(!reads || line2x(t, m->readBase, m->readPitch, left >> 1, (right - 1) >> 1, y >> 1, &from));
 	for (int x = left; x < right; x++) {
-		int const part = (y & 1) * 2 + (x & 1);
-		uint32_t const by = (uint32_t) ((x >> 1) - (left >> 1)) * 2;
-		uint16_t out = p.mixed;
-		if (reads) {
-			uint32_t const there = whole ? from + by : quadAt(t, m->readBase, m->readPitch, x >> 1, y >> 1);
-			uint16_t const plain = pixelAt(t, there);
-			out = mix(t, m, p, s->was[there] == plain ? s->quad[there][part] : plain);
-		}
-		open2x(t, whole ? to + by : quadAt(t, m->writeBase, m->writePitch, x >> 1, y >> 1))[part] = out;
+		uint32_t const there = reads2x(t, m, x >> 1, y >> 1);
+		uint16_t const plain = pixelAt(t, there);
+		uint16_t const out = mix(t, m, p, s->was[there] == plain ? s->quad[there][half + (x & 1)] : plain);
+		open2x(t, writes2x(t, m, x >> 1, y >> 1))[half + (x & 1)] = out;
 	}
+}
+
+// outline(), for shapes of twice the size
+enum { SMALL2X = 8, PIECES2X = 16 };
+struct Outline2x {
+	uint32_t key;
+	uint8_t count;
+	struct { int8_t row, left, right; bool up; } piece[PIECES2X];
+};
+static struct Outline2x outlines2x[256];
+
+static inline const struct Outline2x* outline2x(const int x[4], const int y[4]) {
+	uint32_t key = 1u << 24, all = 0;
+	for (int i = 1; i < 4; i++) {
+		uint32_t const dx = (uint32_t) x[i] - (uint32_t) x[0] + SMALL2X, dy = (uint32_t) y[i] - (uint32_t) y[0] + SMALL2X;
+		all |= dx | dy;
+		key |= (dx | dy << 4) << (i - 1) * 8;
+	}
+	if (all >= SMALL2X * 2) {
+		return NULL;
+	}
+	struct Outline2x* const o = &outlines2x[key * 0x9E3779B1u >> 24];
+	if (o->key != key) {
+		int const cx[4] = { 0, x[1] - x[0], x[2] - x[0], x[3] - x[0] }, cy[4] = { 0, y[1] - y[0], y[2] - y[0], y[3] - y[0] };
+		o->key = key;
+		o->count = 0;
+		for (int row = -SMALL2X; row < SMALL2X; row++) {
+			int cross[4];
+			bool up[4];
+			int const count = crossings(cx, cy, row, cross, up);
+			for (int i = 0; i + 1 < count; i += 2) {
+				if (cross[i] == cross[i + 1]) {
+					continue;
+				}
+				if (o->count < PIECES2X) {
+					o->piece[o->count].row = (int8_t) row;
+					o->piece[o->count].left = (int8_t) cross[i];
+					o->piece[o->count].right = (int8_t) cross[i + 1];
+					o->piece[o->count].up = up[i];
+				}
+				o->count++;
+			}
+		}
+	}
+	return o->count <= PIECES2X ? o : NULL;
 }
 
 static inline enum Facing piece2x(struct Tdo* t, const struct Mixer* m, struct Pixel p, int left, int right, int row, bool up,
@@ -77,7 +132,7 @@ static inline enum Facing piece2x(struct Tdo* t, const struct Mixer* m, struct P
 
 // As shape(), with corners in half pixels
 static enum Facing shape2x(struct Tdo* t, const struct Mixer* m, struct Pixel p, const int x[4], const int y[4],
-		const struct Outline* o) {
+		const struct Outline2x* o) {
 	enum Facing result = NOTHING;
 	int const last = m->bottom * 2 + 1;
 	if (o) {
@@ -126,7 +181,6 @@ static bool run2x(struct Tdo* t, const struct Mixer* m, struct Known* k, struct 
 	Corners now = __builtin_convertvector(at >> 19, Corners);
 	for (int i = from; i < to; i++) {
 		int x[4], y[4];
-		struct Outline const* o;
 		if (i < r->near) {
 			Corners const last = now;
 			at += by;
@@ -144,7 +198,7 @@ static bool run2x(struct Tdo* t, const struct Mixer* m, struct Known* k, struct 
 			y[0] = PLACE(r->y, r->hdy, i), y[1] = PLACE(r->y, r->hdy, next), y[2] = PLACE(y2, r->hdyNext, next), y[3] = PLACE(y2, r->hdyNext, i);
 #undef PLACE
 		}
-		o = outline(x, y);
+		struct Outline2x const* const o = outline2x(x, y);
 		if (o && !o->count) {
 			continue;
 		}
@@ -187,7 +241,7 @@ static void whole2x(struct Tdo* t, const struct Mixer* m, struct Known* k, struc
 				continue;
 			}
 		}
-		uint32_t const at = quadAt(t, m->writeBase, m->writePitch, left + i, y);
+		uint32_t const at = writes2x(t, m, left + i, y);
 		if (plain) {
 			// (Nothing of this cel looks at it again: what memory is about to have can be told now)
 			q->was[at] = p.mixed;
@@ -196,7 +250,7 @@ static void whole2x(struct Tdo* t, const struct Mixer* m, struct Known* k, struc
 		}
 		uint16_t four[4];
 		if (m->reads[p.color >> 15]) {
-			uint32_t const there = quadAt(t, m->readBase, m->readPitch, left + i, y);
+			uint32_t const there = reads2x(t, m, left + i, y);
 			uint16_t const now = pixelAt(t, there);
 			bool const sharp = q->was[there] == now;
 			four[0] = mix(t, m, p, sharp ? q->quad[there][0] : now);
@@ -218,6 +272,8 @@ static void drawCel2x(struct Tdo* t, uint32_t source) {
 		return;
 	}
 	struct Mixer const m = mixer(t);
+	t->sharp->straight = plane2x(t, &m, m.writeBase, m.writePitch, &t->sharp->writeAt);
+	t->sharp->straight &= plane2x(t, &m, m.readBase, m.readPitch, &t->sharp->readAt);
 	int const depth = depths[type];
 	struct Known memory;
 	memset(memory.have, 0, sizeof(memory.have));
