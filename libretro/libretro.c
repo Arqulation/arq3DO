@@ -44,7 +44,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "system", { { "recompiler", "Recompiler" }, { "interpreter", "Interpreter" }, { NULL, NULL } }, "recompiler" },
 #endif
 	{ "arq_3do_cpu_clock", "CPU Clock", NULL,
-		"The speed of the CPU and of the cel engine, which draws, against the real console's. Above 100% makes games with a low frame rate smoother, but takes a faster device, and some games run too fast or break. Below 100% slows them down.",
+		"The speed of the CPU and of the cel engine, which draws, against the real console's. Above 100% makes games with a low frame rate smoother, but takes a faster device, and some games run too fast or break. A game that stops while it starts may take the change later on. Below 100% slows them down.",
 		NULL, "system", { { "25%", NULL }, { "50%", NULL }, { "75%", NULL }, { "100%", NULL }, { "125%", NULL }, { "150%", NULL },
 			{ "175%", NULL }, { "200%", NULL }, { "225%", NULL }, { "250%", NULL }, { "275%", NULL }, { "300%", NULL },
 			{ "325%", NULL }, { "350%", NULL }, { "375%", NULL }, { "400%", NULL }, { NULL, NULL } }, "100%" },

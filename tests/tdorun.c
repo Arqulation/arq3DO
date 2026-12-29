@@ -65,6 +65,7 @@ static void picture(const char* name, const uint32_t* dots, int scale) {
 }
 
 // With -2, the one at twice the size goes beside it, its name with an x at the end
+static int speedClock = 100, clockFrom;
 static struct TdoCheats cheats;
 static void pictures(const char* name) {
 	picture(name, t.picture, 1);
@@ -126,7 +127,10 @@ int main(int argc, char** argv) {
 		case 'S': speed = true; break;
 		case 'J': recompiler = true; break;
 		case '2': twice = true; break;
-		case 'C': t.faster = atoi(optarg) / 25 - 4; break;        // the clock, in percent
+		case 'C':                                                 // the clock, in percent, and from which field on
+			speedClock = atoi(optarg);
+			clockFrom = strchr(optarg, ',') ? atoi(strchr(optarg, ',') + 1) : 0;
+			break;
 		case 'R': t.discRate = atoi(optarg); break;
 		case 'K': t.discSeek = atoi(optarg); break;
 		case 'V':
@@ -212,6 +216,7 @@ int main(int argc, char** argv) {
 				}
 				d->z = 512;
 			}
+			t.faster = i >= clockFrom ? speedClock / 25 - 4 : 0;
 			cheatsApply(&t, &cheats);
 			tdoRunField(&t);
 			clock_t const ran = clock();
