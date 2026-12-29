@@ -15,77 +15,199 @@ static inline uint32_t quadAt(struct Tdo* t, uint32_t base, int pitch, int x, in
 
 static inline uint16_t pixelAt(const struct Tdo* t, uint32_t at) { return (uint16_t) (t->ram[at >> 1] >> (at & 1 ? 0 : 16)); }
 
+static inline void fill2x(uint16_t quad[4], uint16_t pixel) {
+	uint64_t const four = pixel * UINT64_C(0x0001000100010001);
+	memcpy(quad, &four, sizeof(four));
+}
+
+// The half word's quad, about to be drawn in: the first time in this cel, it is made to be what memory shows
+static inline uint16_t* open2x(struct Tdo* t, uint32_t at) {
+	struct TdoSharp* const s = t->sharp;
+	if (!s->touched[at]) {
+		uint16_t const plain = pixelAt(t, at);
+		if (s->was[at] != plain) {
+			s->was[at] = plain;
+			fill2x(s->quad[at], plain);
+		}
+		s->touched[at] = true;
+		s->list[s->count++] = at;
+	}
+	return s->quad[at];
+}
+
+// Half words are counted along a line by two: the other line of the pair is between them. False: the line isn't in
+// one piece, as it goes past the end of memory
+static inline bool line2x(struct Tdo* t, uint32_t base, int pitch, int left, int right, int y, uint32_t* first) {
+	*first = quadAt(t, base, pitch, left, y);
+	return quadAt(t, base, pitch, right, y) == *first + (uint32_t) (right - left) * 2;
+}
+
 static void span2x(struct Tdo* t, const struct Mixer* m, struct Pixel p, int left, int right, int y) {
 	struct TdoSharp* const s = t->sharp;
 	bool const reads = m->reads[p.color >> 15];
 	left = left < 0 ? 0 : left;
 	right = right > m->right * 2 + 1 ? m->right * 2 + 2 : right;
+	if (left >= right) {
+		return;
+	}
+	uint32_t to, from = 0;
+	bool const whole = line2x(t, m->writeBase, m->writePitch, left >> 1, (right - 1) >> 1, y >> 1, &to) &&
+		(!reads || line2x(t, m->readBase, m->readPitch, left >> 1, (right - 1) >> 1, y >> 1, &from));
 	for (int x = left; x < right; x++) {
 		int const part = (y & 1) * 2 + (x & 1);
+		uint32_t const by = (uint32_t) ((x >> 1) - (left >> 1)) * 2;
 		uint16_t out = p.mixed;
 		if (reads) {
-			uint32_t const from = quadAt(t, m->readBase, m->readPitch, x >> 1, y >> 1);
-			uint16_t const plain = pixelAt(t, from);
-			out = mix(t, m, p, s->was[from] == plain ? s->quad[from][part] : plain);
+			uint32_t const there = whole ? from + by : quadAt(t, m->readBase, m->readPitch, x >> 1, y >> 1);
+			uint16_t const plain = pixelAt(t, there);
+			out = mix(t, m, p, s->was[there] == plain ? s->quad[there][part] : plain);
 		}
-		uint32_t const at = quadAt(t, m->writeBase, m->writePitch, x >> 1, y >> 1);
-		if (!s->touched[at]) {
-			uint16_t const plain = pixelAt(t, at);
-			if (s->was[at] != plain) {
-				s->was[at] = s->quad[at][0] = s->quad[at][1] = s->quad[at][2] = s->quad[at][3] = plain;
-			}
-			s->touched[at] = true;
-			s->list[s->count++] = at;
-		}
-		s->quad[at][part] = out;
+		open2x(t, whole ? to + by : quadAt(t, m->writeBase, m->writePitch, x >> 1, y >> 1))[part] = out;
 	}
 }
 
-static enum Facing shape2x(struct Tdo* t, const struct Mixer* m, struct Pixel p, const int x[4], const int y[4]) {
+static inline enum Facing piece2x(struct Tdo* t, const struct Mixer* m, struct Pixel p, int left, int right, int row, bool up,
+		enum Facing before) {
+	if (!(t->cels.flags & (up ? CCB_CLOCKWISE : CCB_COUNTERCLOCKWISE))) {
+		return before == NOTHING ? WRONG_WAY : before;
+	}
+	span2x(t, m, p, left, right, row);
+	return before == NOTHING ? DRAWN : before;
+}
+
+// As shape(), with corners in half pixels
+static enum Facing shape2x(struct Tdo* t, const struct Mixer* m, struct Pixel p, const int x[4], const int y[4],
+		const struct Outline* o) {
 	enum Facing result = NOTHING;
+	int const last = m->bottom * 2 + 1;
+	if (o) {
+		for (int i = 0; i < o->count; i++) {
+			int const row = y[0] + o->piece[i].row;
+			if (row >= 0 && row <= last) {
+				result = piece2x(t, m, p, x[0] + o->piece[i].left, x[0] + o->piece[i].right, row, o->piece[i].up, result);
+			}
+		}
+		return result;
+	}
 	int top = y[0], bottom = y[0];
 	for (int i = 1; i < 4; i++) {
 		top = y[i] < top ? y[i] : top;
 		bottom = y[i] > bottom ? y[i] : bottom;
 	}
-	for (int row = top < 0 ? 0 : top; row < bottom && row <= m->bottom * 2 + 1; row++) {
-		int cross[4];
-		bool up[4];
-		int const count = crossings(x, y, row, cross, up);
+	bool const square = y[0] == y[1] && x[1] == x[2] && y[2] == y[3] && x[3] == x[0];
+	for (int row = top < 0 ? 0 : top; row < bottom && row <= last; row++) {
+		int cross[4] = { x[0] < x[1] ? x[0] : x[1], x[0] < x[1] ? x[1] : x[0] };
+		bool up[4] = { (x[0] < x[1]) == (y[0] < y[3]) };
+		int const count = square ? 2 : crossings(x, y, row, cross, up);
 		for (int i = 0; i + 1 < count; i += 2) {
-			if (cross[i] == cross[i + 1]) {
-				continue;
-			}
-			bool const seen = t->cels.flags & (up[i] ? CCB_CLOCKWISE : CCB_COUNTERCLOCKWISE);
-			result = result == NOTHING ? (seen ? DRAWN : WRONG_WAY) : result;
-			if (seen) {
-				span2x(t, m, p, cross[i], cross[i + 1], row);
+			if (cross[i] != cross[i + 1]) {
+				result = piece2x(t, m, p, cross[i], cross[i + 1], row, up[i], result);
 			}
 		}
 	}
 	return result;
 }
 
-// One pixel of a row. False: it ends the cel
-static bool pixel2x(struct Tdo* t, const struct Mixer* m, struct Row* r, struct Pixel p) {
+// The next pixels of a row. False: one ends the cel
+static bool run2x(struct Tdo* t, const struct Mixer* m, struct Known* k, struct Row* r, const struct Stretch* s, struct Pixel p,
+		int count) {
 	struct TdoCels const* const c = &t->cels;
-	int const i = r->column++;
-	int64_t const from = (int64_t) i, to = from + 1;
-	int64_t const x2 = r->x + c->vdx, y2 = r->y + c->vdy;
-	// (Places are 16.16 and steps 12.20: a shift by 15 instead of 16 makes half pixels of them)
-#define PLACE(at, step, n) ((int) ((((at) * 16 + (step) * (n)) >> 19)))
-	int const x[4] = { PLACE(r->x, r->hdx, from), PLACE(r->x, r->hdx, to), PLACE(x2, r->hdxNext, to), PLACE(x2, r->hdxNext, from) };
-	int const y[4] = { PLACE(r->y, r->hdy, from), PLACE(r->y, r->hdy, to), PLACE(y2, r->hdyNext, to), PLACE(y2, r->hdyNext, from) };
-#undef PLACE
-	if (p.clear) {
+	int const start = r->column, end = start + count;
+	r->column = end;
+	int const from = r->from > start ? r->from : start, to = r->to < end ? r->to : end;
+	if (from >= to || (s->same && p.clear)) {
 		return true;
 	}
-	enum Facing const facing = shape2x(t, m, p, x, y);
-	if (facing == WRONG_WAY && r->first && c->flags & CCB_WRONG_WAY_ENDS) {
-		return false;
+	Four at, by;
+	memcpy(&at, r->at, sizeof(at));
+	memcpy(&by, r->by, sizeof(by));
+	at += by * from;
+	// (Places are 16.16 and steps 12.20: a shift by one less than for pixels makes half pixels of them)
+	Corners now = __builtin_convertvector(at >> 19, Corners);
+	for (int i = from; i < to; i++) {
+		int x[4], y[4];
+		struct Outline const* o;
+		if (i < r->near) {
+			Corners const last = now;
+			at += by;
+			now = __builtin_convertvector(at >> 19, Corners);
+			union Pairs const old = { last }, new = { now };
+			if (old.pair[0] == new.pair[0] && old.pair[1] == new.pair[1]) {
+				continue;
+			}
+			x[0] = last[0], x[1] = now[0], x[2] = now[2], x[3] = last[2];
+			y[0] = last[1], y[1] = now[1], y[2] = now[3], y[3] = last[3];
+		} else {
+			int64_t const x2 = r->x + c->vdx, y2 = r->y + c->vdy, next = (int64_t) i + 1;
+#define PLACE(at, step, n) ((int) (((at) * 16 + (step) * (n)) >> 19))
+			x[0] = PLACE(r->x, r->hdx, i), x[1] = PLACE(r->x, r->hdx, next), x[2] = PLACE(x2, r->hdxNext, next), x[3] = PLACE(x2, r->hdxNext, i);
+			y[0] = PLACE(r->y, r->hdy, i), y[1] = PLACE(r->y, r->hdy, next), y[2] = PLACE(y2, r->hdyNext, next), y[3] = PLACE(y2, r->hdyNext, i);
+#undef PLACE
+		}
+		o = outline(x, y);
+		if (o && !o->count) {
+			continue;
+		}
+		if (!s->same) {
+			uint32_t const v = s->framed ? load(t, s->at + (uint32_t) (i - start) * 4) >> s->half & 0xFFFF :
+				bits(t, &(struct Source) { s->at + (uint32_t) ((i - start) * s->depth) }, s->depth);
+			p = known(t, m, k, v, s->depth);
+			if (p.clear) {
+				continue;
+			}
+		}
+		enum Facing const facing = shape2x(t, m, p, x, y, o);
+		if (r->first && facing != NOTHING) {
+			if (facing == WRONG_WAY && c->flags & CCB_WRONG_WAY_ENDS && !cornerSeen(c)) {
+				return false;
+			}
+			r->first = false;
+		}
 	}
-	r->first = r->first && facing == NOTHING;
 	return true;
+}
+
+// The same for a cel at its own size, whose pixels are the screen's: each is a whole quad
+static void whole2x(struct Tdo* t, const struct Mixer* m, struct Known* k, struct Row* r, const struct Stretch* s, struct Pixel p,
+		int count) {
+	struct TdoSharp* const q = t->sharp;
+	int const start = r->column, y = (int) (r->y >> 16), left = (int) (r->x >> 16);
+	r->column += count;
+	int const from = start + left < 0 ? -left : start, to = start + count + left > m->right + 1 ? m->right + 1 - left : start + count;
+	if (from >= to || y < 0 || y > m->bottom || (s->same && p.clear)) {
+		return;
+	}
+	bool const plain = !m->reads[0] && !m->reads[1];
+	for (int i = from; i < to; i++) {
+		if (!s->same) {
+			uint32_t const v = s->framed ? load(t, s->at + (uint32_t) (i - start) * 4) >> s->half & 0xFFFF :
+				bits(t, &(struct Source) { s->at + (uint32_t) ((i - start) * s->depth) }, s->depth);
+			p = known(t, m, k, v, s->depth);
+			if (p.clear) {
+				continue;
+			}
+		}
+		uint32_t const at = quadAt(t, m->writeBase, m->writePitch, left + i, y);
+		if (plain) {
+			// (Nothing of this cel looks at it again: what memory is about to have can be told now)
+			q->was[at] = p.mixed;
+			fill2x(q->quad[at], p.mixed);
+			continue;
+		}
+		uint16_t four[4];
+		if (m->reads[p.color >> 15]) {
+			uint32_t const there = quadAt(t, m->readBase, m->readPitch, left + i, y);
+			uint16_t const now = pixelAt(t, there);
+			bool const sharp = q->was[there] == now;
+			four[0] = mix(t, m, p, sharp ? q->quad[there][0] : now);
+			for (int n = 1; n < 4; n++) {
+				four[n] = !sharp || q->quad[there][n] == q->quad[there][0] ? four[0] : mix(t, m, p, q->quad[there][n]);
+			}
+		} else {
+			fill2x(four, p.mixed);
+		}
+		memcpy(open2x(t, at), four, sizeof(four));
+	}
 }
 
 // Before the cel itself is drawn, so that what is read from memory is what was there
@@ -100,14 +222,20 @@ static void drawCel2x(struct Tdo* t, uint32_t source) {
 	struct Known memory;
 	memset(memory.have, 0, sizeof(memory.have));
 	bool const packed = c->flags & CCB_PACKED, framed = !packed && depth == 16 && c->pre1 & 0x800;
-	int const lines = ((c->pre0 >> 6 & 0x3FF) + 1) << framed, width = (c->pre1 & 0x7FF) + 1;
+	int const lines = ((c->pre0 >> 6 & 0x3FF) + 1) << framed, width = packed ? 1 << 18 : (int) (c->pre1 & 0x7FF) + 1;
 	uint32_t const words = (depth >= 8 ? c->pre1 >> 16 & 0x3FF : c->pre1 >> 24) + 2;
+	bool const own = c->hdx == 1 << 20 && !c->hdy && !c->vdx && c->vdy == 1 << 16 && !c->hddx && !c->hddy &&
+		c->flags & CCB_CLOCKWISE && !((c->x | c->y) & 0x8000);
 	struct Row r = { .x = c->x, .y = c->y, .hdx = c->hdx, .hdy = c->hdy, .first = true };
 	for (int line = 0; line < lines; line++) {
 		r.hdxNext = r.hdx + c->hddx;
 		r.hdyNext = r.hdy + c->hddy;
 		r.column = 0;
 		int skip = c->pre0 >> 24 & 15;
+		if (!own) {
+			setOut(c, &r, width > 512 ? 512 : width);
+			clipRow(c, &m, &r, width);
+		}
 		if (packed) {
 			struct Source s = { source << 3 };
 			uint32_t const next = source + (bits(t, &s, depth >= 8 ? 16 : 8) & 0x3FF) * 4 + 8;
@@ -121,25 +249,28 @@ static void drawCel2x(struct Tdo* t, uint32_t source) {
 				if (kind == 3) {
 					p = known(t, &m, &memory, bits(t, &s, depth), depth);
 				}
-				for (int count = (packet & 63) + 1; count; count--) {
-					if (kind == 1) {
-						p = known(t, &m, &memory, bits(t, &s, depth), depth);
-					}
-					if (skip) {
-						skip--;
-					} else if (!pixel2x(t, &m, &r, p)) {
-						return;
-					}
+				int count = (packet & 63) + 1;
+				int const skipped = skip < count ? skip : count;
+				skip -= skipped;
+				count -= skipped;
+				s.at += kind == 1 ? (uint32_t) (skipped * depth) : 0;
+				struct Stretch const all = { s.at, .same = kind != 1, .depth = depth };
+				s.at += kind == 1 ? (uint32_t) (count * depth) : 0;
+				if (own) {
+					whole2x(t, &m, &memory, &r, &all, p, count);
+				} else if (!run2x(t, &m, &memory, &r, &all, p, count)) {
+					return;
 				}
 			}
 			source = next;
 		} else {
-			for (int i = skip; i < width; i++) {
-				uint32_t const v = framed ? load(t, source + (uint32_t) i * 4) >> (line & 1 ? 0 : 16) & 0xFFFF :
-					bits(t, &(struct Source) { (source << 3) + (uint32_t) (i * depth) }, depth);
-				if (!pixel2x(t, &m, &r, known(t, &m, &memory, v, depth))) {
-					return;
-				}
+			skip = skip < width ? skip : width;
+			struct Stretch const all = { framed ? source + (uint32_t) skip * 4 : (source << 3) + (uint32_t) (skip * depth), framed, false,
+				line & 1 ? 0 : 16, depth };
+			if (own) {
+				whole2x(t, &m, &memory, &r, &all, (struct Pixel) { 0 }, width - skip);
+			} else if (!run2x(t, &m, &memory, &r, &all, (struct Pixel) { 0 }, width - skip)) {
+				return;
 			}
 			source += !framed || line & 1 ? words * 4 : 0;
 		}
@@ -165,7 +296,8 @@ static void settle2x(struct Tdo* t) {
 void sharpForget(struct Tdo* t, uint32_t from, uint32_t size) {
 	struct TdoSharp* const s = t->sharp;
 	for (uint32_t at = from / 2; s && at < (from + size) / 2; at++) {
-		s->was[at] = s->quad[at][0] = s->quad[at][1] = s->quad[at][2] = s->quad[at][3] = pixelAt(t, at);
+		s->was[at] = pixelAt(t, at);
+		fill2x(s->quad[at], s->was[at]);
 	}
 }
 
