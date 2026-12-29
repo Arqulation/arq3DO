@@ -24,8 +24,8 @@ and isn't planned.
    it compiles code in RAM, and leaves the ROM's code and the hardware's registers to the exact CPU, which stays the
    reference. Both give the same pictures, sound and memory. Before it: waiting loops are skipped, decoded instructions
    are kept, and the pixels of a shrunken cel that cover nothing cost little. Cels that lie on their side and
-   walls with a slanted top are drawn a column at a time. On ARM the sound DSP's program is compiled too
-   (src/tdo/dsp-jit.c). Left: x86-64, where the DSP's program isn't compiled.
+   walls with a slanted top are drawn a column at a time. The sound DSP's program is compiled too
+   (src/tdo/dsp-jit.c).
 6. **The light gun, mouse and flight stick; then the arcade boards built on the console.** (started: src/tdo/madam.c has
    what each answers the console, as the drivers in the consoles' ROMs and on a disc read it;
    those drivers read all three right, and a light-gun game's menu is played with the gun) The three games of the arcade
@@ -46,6 +46,12 @@ and isn't planned.
    at twice the width and height, for the picture alone: the console's memory, timing and states don't know of it. 3D games
    gain most; films, and what a game draws with the CPU, stay as they are. In the slowest second of three such games the big
    cores of a fast handheld keep well above full speed, small ones come to between 63 and 96%.
+
+9. **What the player can change, and what frontends ask for.** The CPU Clock (25% to 400%) counts all other times in more
+   or fewer of the CPU's ticks (tdoTicks), so neither the CPU nor its recompiler knows of it; the cel engine goes with
+   it. The drive can read and seek faster, the picture's edges can be cut off, and cheats (src/tdo/cheats.c) are an
+   address and a value. A frame that running ahead throws away isn't made into a picture. Achievements read the DRAM.
+   All of it is off by default, and then nothing differs.
 
 ## Not known yet
 

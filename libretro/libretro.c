@@ -372,6 +372,9 @@ static const struct TdoRom* usualRom(const char* wanted) {
 
 bool retro_load_game(const struct retro_game_info* game) {
 	enum retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
+	// (Achievements read the DRAM as its words are kept here, in the host's order: what the sets for this machine expect)
+	bool achievements = true;
+	environ_cb(RETRO_ENVIRONMENT_SET_SUPPORT_ACHIEVEMENTS, &achievements);
 	if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)) {
 		return false;
 	}
