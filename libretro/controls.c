@@ -193,7 +193,15 @@ static void readMouse(struct TdoDevice* d, unsigned port, retro_input_state_t st
 	d->buttons |= state(port, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_RIGHT) ? TDO_MOUSE_RIGHT : 0;
 }
 
-static void readGun(struct TdoDevice* d, unsigned port, retro_input_state_t state) {
+static struct Crop cut;
+void controlsCrop(const struct Crop* crop) { cut = *crop; }
+
+// A place on the picture as it is shown, from -32768 to 32767, on the whole one, from 0
+static int onPicture(int at, int before, int after, int size) {
+	return within((int) (((int64_t) (at + 32768) * (size - before - after) + ((int64_t) before << 16)) / size), 65535);
+}
+
+static void readGun(const struct Tdo* t, struct TdoDevice* d, unsigned port, retro_input_state_t state) {
 	int* const at = aimAt[port];
 	d->off = false;
 	if (aim == AIM_STICK) {
@@ -202,14 +210,14 @@ static void readGun(struct TdoDevice* d, unsigned port, retro_input_state_t stat
 		at[1] = within(at[1] + axis(state, port, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y) / 34, 65535);
 	} else if (aim == AIM_TOUCH) {
 		if (state(port, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED)) {
-			at[0] = within(state(port, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_X) + 32768, 65535);
-			at[1] = within(state(port, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_Y) + 32768, 65535);
+			at[0] = onPicture(state(port, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_X), cut.left, cut.right, tdoWidth(t));
+			at[1] = onPicture(state(port, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_Y), cut.top, cut.bottom, tdoHeight(t));
 			d->buttons |= TDO_GUN_TRIGGER;
 		}
 	} else {
 #define GUN(n) state(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_##n)
-		at[0] = within(GUN(SCREEN_X) + 32768, 65535);
-		at[1] = within(GUN(SCREEN_Y) + 32768, 65535);
+		at[0] = onPicture(GUN(SCREEN_X), cut.left, cut.right, tdoWidth(t));
+		at[1] = onPicture(GUN(SCREEN_Y), cut.top, cut.bottom, tdoHeight(t));
 		bool const away = GUN(RELOAD) != 0;
 		d->off = away || GUN(IS_OFFSCREEN);
 		d->buttons |= away || GUN(TRIGGER) ? TDO_GUN_TRIGGER : 0;
@@ -247,7 +255,7 @@ void controlsRead(struct Tdo* t, retro_input_state_t state) {
 		if (kind == TDO_MOUSE) {
 			readMouse(d, port, state);
 		} else if (kind == TDO_GUN) {
-			readGun(d, port, state);
+			readGun(t, d, port, state);
 		} else if (kind == TDO_STICK) {
 			d->x = (32768 + axis(state, port, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X)) >> 6;
 			d->y = (32768 - axis(state, port, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y)) >> 6;

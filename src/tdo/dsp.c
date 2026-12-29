@@ -43,7 +43,7 @@ enum { SEMA_ARM_WROTE = 8, SEMA_DSP_WROTE = 4, SEMA_DSP_READ = 2, SEMA_ARM_READ 
 
 void dspReset(struct Tdo* t) {
 	t->dsp.noise = 1;
-	t->dsp.sampleAt = SAMPLE_TICKS;
+	t->dsp.sampleAt = tdoTicks(t, SAMPLE_TICKS);
 	dspForget(t);
 }
 
@@ -545,7 +545,7 @@ static void control(struct Tdo* t, uint32_t op) {
 
 void dspSample(struct Tdo* t) {
 	struct TdoDsp* const d = &t->dsp;
-	d->sampleAt += SAMPLE_TICKS;
+	d->sampleAt += tdoTicks(t, SAMPLE_TICKS);
 	if (t->dspChanged) {
 		forget(t);
 	}

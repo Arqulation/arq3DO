@@ -23,10 +23,15 @@ static retro_input_state_t input_state_cb;
 static retro_log_printf_t logger;
 
 static struct Tdo tdo;
+static struct TdoCheats cheats;
 static bool loaded;
 
 // --- The options
 
+// The edges' (every list of values is its option's own, so a macro)
+#define CROPS { { "0", NULL }, { "1", NULL }, { "2", NULL }, { "3", NULL }, { "4", NULL }, { "5", NULL }, { "6", NULL }, \
+			{ "7", NULL }, { "8", NULL }, { "10", NULL }, { "12", NULL }, { "14", NULL }, { "16", NULL }, { "20", NULL }, \
+			{ "24", NULL }, { NULL, NULL } }
 static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_3do_bios", "Console", NULL,
 		"Whose console it is, by its ROM in the system folder. Auto takes the first one found, in this order. Arcade games always use their own board's. Applies on Restart.",
@@ -38,9 +43,18 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Recompiler: fastest. Interpreter: runs the game one instruction at a time, with the same timing and results and no generated code; slower, for systems that don't allow generated code.",
 		NULL, "system", { { "recompiler", "Recompiler" }, { "interpreter", "Interpreter" }, { NULL, NULL } }, "recompiler" },
 #endif
+	{ "arq_3do_cpu_clock", "CPU Clock", NULL,
+		"The speed of the CPU and of the cel engine, which draws, against the real console's. Above 100% makes games with a low frame rate smoother, but takes a faster device, and some games run too fast or break. Below 100% slows them down.",
+		NULL, "system", { { "25%", NULL }, { "50%", NULL }, { "75%", NULL }, { "100%", NULL }, { "125%", NULL }, { "150%", NULL },
+			{ "175%", NULL }, { "200%", NULL }, { "225%", NULL }, { "250%", NULL }, { "275%", NULL }, { "300%", NULL },
+			{ "325%", NULL }, { "350%", NULL }, { "375%", NULL }, { "400%", NULL }, { NULL, NULL } }, "100%" },
 	{ "arq_3do_resolution", "Resolution", NULL,
 		"2x draws the shapes games are made of at twice the width and height: slanted edges and textures of 3D games get sharper. Films, and what a game draws dot by dot, stay as they are. It takes a fast device.",
 		NULL, "video", { { "1x", NULL }, { "2x", NULL }, { NULL, NULL } }, "1x" },
+	{ "arq_3do_crop_top", "Crop Top (lines)", NULL, "Some games leave noise at an edge that TVs hid.", NULL, "video", CROPS, "0" },
+	{ "arq_3do_crop_bottom", "Crop Bottom (lines)", NULL, NULL, NULL, "video", CROPS, "0" },
+	{ "arq_3do_crop_left", "Crop Left (pixels)", NULL, NULL, NULL, "video", CROPS, "0" },
+	{ "arq_3do_crop_right", "Crop Right (pixels)", NULL, NULL, NULL, "video", CROPS, "0" },
 	{ "arq_3do_pads", "Controllers", NULL,
 		"How many are plugged in, each into the one before it. Some games are for more than two.",
 		NULL, "input", { { "1", NULL }, { "2", NULL }, { "3", NULL }, { "4", NULL }, { "5", NULL }, { "6", NULL }, { "7", NULL }, { "8", NULL },
@@ -58,15 +72,27 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_3do_mouse_sensitivity", "Mouse Sensitivity", NULL, NULL,
 		NULL, "input", { { "25%", NULL }, { "50%", NULL }, { "75%", NULL }, { "100%", NULL }, { "125%", NULL }, { "150%", NULL }, { "200%", NULL },
 			{ NULL, NULL } }, "100%" },
+	{ "arq_3do_cd_read", "CD Read Speed", NULL, "Loads faster. Films and music that are timed by the disc can go wrong.",
+		NULL, "media", { { "1x", NULL }, { "2x", NULL }, { "4x", NULL }, { "8x", NULL }, { NULL, NULL } }, "1x" },
+	{ "arq_3do_cd_seek", "CD Seek Speed", NULL, "Goes from one place on the disc to another faster. Instant takes no time for it.",
+		NULL, "media", { { "1x", NULL }, { "2x", NULL }, { "4x", NULL }, { "8x", NULL }, { "Instant", NULL }, { NULL, NULL } }, "1x" },
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
 };
 static struct retro_core_option_v2_category categories[] = {
 	{ "system", "System", "The console." },
 	{ "video", "Video", "The picture." },
 	{ "input", "Input", "The controllers." },
+	{ "media", "Media and Saves", "The disc drive." },
 	{ NULL, NULL, NULL },
 };
 static struct retro_core_options_v2 options = { categories, optionDefinitions };
+
+static int number(const char* key, int otherwise) {
+	const char* const value = optionValue(environ_cb, key);
+	return value && *value >= '0' && *value <= '9' ? atoi(value) : otherwise;
+}
+
+static struct Crop crop;
 
 static void readOptions(void) {
 	optionsRefresh(environ_cb);
@@ -79,6 +105,13 @@ static void readOptions(void) {
 		jitDeinit(&tdo);
 	}
 	sharpSet(&tdo, optionIs(environ_cb, "arq_3do_resolution", "2x"));
+	int const clock = number("arq_3do_cpu_clock", 100) / 25;
+	tdo.faster = clock < 1 ? 0 : (clock > 16 ? 16 : clock) - 4;
+	tdo.discRate = number("arq_3do_cd_read", 1);
+	tdo.discSeek = optionIs(environ_cb, "arq_3do_cd_seek", "Instant") ? 10000 : number("arq_3do_cd_seek", 1);
+	crop = (struct Crop) { number("arq_3do_crop_left", 0), number("arq_3do_crop_right", 0), number("arq_3do_crop_top", 0),
+		number("arq_3do_crop_bottom", 0) };
+	controlsCrop(&crop);
 }
 
 // --- Discs, and swapping them
@@ -231,11 +264,12 @@ void retro_get_system_info(struct retro_system_info* info) {
 void retro_get_system_av_info(struct retro_system_av_info* info) {
 	memset(info, 0, sizeof(*info));
 	int const scale = tdo.sharp ? 2 : 1;
-	info->geometry.base_width = tdoWidth(&tdo) * scale;
-	info->geometry.base_height = tdoHeight(&tdo) * scale;
+	int const width = tdoWidth(&tdo) - crop.left - crop.right, height = tdoHeight(&tdo) - crop.top - crop.bottom;
+	info->geometry.base_width = width * scale;
+	info->geometry.base_height = height * scale;
 	info->geometry.max_width = TDO_MAX_WIDTH * 2;
 	info->geometry.max_height = TDO_MAX_HEIGHT * 2;
-	info->geometry.aspect_ratio = 4.0f / 3.0f;
+	info->geometry.aspect_ratio = 4.0f / 3.0f * width / tdoWidth(&tdo) * tdoHeight(&tdo) / height;
 	info->timing.fps = tdoFieldRate(&tdo);
 	info->timing.sample_rate = TDO_SAMPLE_RATE;
 }
@@ -249,20 +283,31 @@ void retro_run(void) {
 		// (A frontend may say so only once, and the values kept from before are asked about again)
 		optionsForget();
 		bool const was = tdo.sharp != NULL;
+		struct Crop const edges = crop;
 		readOptions();
-		if (was != (tdo.sharp != NULL)) {
+		if (was != (tdo.sharp != NULL) || memcmp(&edges, &crop, sizeof(crop))) {
 			struct retro_system_av_info info;
 			retro_get_system_av_info(&info);
 			environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &info.geometry);
 		}
 	}
 	controlsRead(&tdo, input_state_cb);
+	cheatsApply(&tdo, &cheats);
+	// (Running ahead, most frames are never seen)
+	int enabled = RETRO_AV_ENABLE_VIDEO;
+	tdo.unseen = environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &enabled) && !(enabled & RETRO_AV_ENABLE_VIDEO);
 	tdoRunField(&tdo);
-	controlsDraw(&tdo);
 	audio_batch_cb(tdo.samples, tdo.sampleCount);
 	int const scale = tdo.sharp ? 2 : 1;
 	size_t const width = tdoWidth(&tdo) * scale;
-	video_cb(tdo.sharp ? tdo.sharp->picture : tdo.picture, width, tdoHeight(&tdo) * scale, width * sizeof(uint32_t));
+	unsigned const shownWidth = width - (crop.left + crop.right) * scale, shownHeight = (tdoHeight(&tdo) - crop.top - crop.bottom) * scale;
+	if (tdo.unseen) {
+		video_cb(NULL, shownWidth, shownHeight, width * sizeof(uint32_t));
+		return;
+	}
+	controlsDraw(&tdo);
+	const uint32_t* const picture = tdo.sharp ? tdo.sharp->picture : tdo.picture;
+	video_cb(picture + (crop.top * width + crop.left) * scale, shownWidth, shownHeight, width * sizeof(uint32_t));
 }
 
 // --- The ROMs, by their contents whatever the files are called
@@ -399,8 +444,29 @@ bool retro_unserialize(const void* data, size_t size) {
 	return true;
 }
 
-void retro_cheat_reset(void) {}
-void retro_cheat_set(unsigned index, bool enabled, const char* code) { (void) index, (void) enabled, (void) code; }
+static char* cheatCodes[TDO_CHEATS];   // by their number in the frontend's list; NULL: off
+
+void retro_cheat_reset(void) {
+	for (int i = 0; i < TDO_CHEATS; i++) {
+		free(cheatCodes[i]);
+		cheatCodes[i] = NULL;
+	}
+	cheatsClear(&cheats);
+}
+
+void retro_cheat_set(unsigned index, bool enabled, const char* code) {
+	if (index >= TDO_CHEATS) {
+		return;
+	}
+	free(cheatCodes[index]);
+	cheatCodes[index] = enabled && code ? strdup(code) : NULL;
+	cheatsClear(&cheats);
+	for (int i = 0; i < TDO_CHEATS; i++) {
+		if (cheatCodes[i] && !cheatsAdd(&cheats, cheatCodes[i]) && i == (int) index && logger) {
+			logger(RETRO_LOG_WARN, "arq3DO: the cheat \"%s\" isn't an address and a value\n", code);
+		}
+	}
+}
 
 void* retro_get_memory_data(unsigned id) {
 	return !loaded ? NULL : id == RETRO_MEMORY_SAVE_RAM ? (void*) tdo.nvram : id == RETRO_MEMORY_SYSTEM_RAM ? (void*) tdo.ram : NULL;

@@ -142,7 +142,7 @@ void madamWrite(struct Tdo* t, uint32_t offset, uint32_t value) {
 		return;
 	case REG_MCTL:
 		if ((value & ~t->madam.mctl) & MCTL_PLAYER_BUS) {
-			t->madam.playerAt = t->cpu.time + 500;
+			t->madam.playerAt = t->cpu.time + tdoTicks(t, 500);
 			tdoDue(t, t->madam.playerAt);
 		} else if (!(value & MCTL_PLAYER_BUS)) {
 			t->madam.playerAt = TDO_NEVER;
@@ -265,7 +265,7 @@ void madamExpansionStart(struct Tdo* t) {
 	bool const on = (t->clio.dmaEnable >> 20 & 1) && (t->clio.expansion & 0x800);
 	if (on && t->madam.expansionAt == TDO_NEVER) {
 		int64_t const now = t->cpu.time > t->now ? t->cpu.time : t->now;
-		t->madam.expansionAt = now + EXPANSION_WORD;
+		t->madam.expansionAt = now + tdoTicks(t, EXPANSION_WORD);
 		tdoDue(t, t->madam.expansionAt);
 	}
 }
@@ -287,7 +287,7 @@ void madamExpansion(struct Tdo* t) {
 		dma[1] -= 4;
 	}
 	if ((int32_t) dma[1] >= 0) {
-		t->madam.expansionAt += EXPANSION_WORD;
+		t->madam.expansionAt += tdoTicks(t, EXPANSION_WORD);
 		return;
 	}
 	tdoLog(t, "expansion DMA done at %06x", dma[0]);

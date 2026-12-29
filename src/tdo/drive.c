@@ -73,7 +73,7 @@ static bool needDisc(struct Tdo* t) {
 	return false;
 }
 
-static int64_t sectorTime(const struct Tdo* t) { return TDO_CLOCK / 75 / t->drive.speed; }
+static int64_t sectorTime(const struct Tdo* t) { return tdoTicks(t, TDO_CLOCK / 75 / t->drive.speed) / (t->discRate ? t->discRate : 1); }
 
 static int64_t root(int64_t v) {
 	int64_t r = 0;
@@ -95,7 +95,8 @@ static int64_t seekTime(const struct Tdo* t, int32_t from, int32_t to) {
 		return (to - from) * sectorTime(t);
 	}
 	int64_t const out = radius(to) - radius(from), far = out < 0 ? -out : out;
-	return TDO_CLOCK / 10 + TDO_CLOCK / 100 * 38 * root((far < STROKE ? far : STROKE) * STROKE) / STROKE;
+	int64_t const time = TDO_CLOCK / 10 + TDO_CLOCK / 100 * 38 * root((far < STROKE ? far : STROKE) * STROKE) / STROKE;
+	return tdoTicks(t, time) / (t->discSeek ? t->discSeek : 1);
 }
 
 // Fills in the answer after its first byte, the command; returns its length without the flags at the end
@@ -135,7 +136,7 @@ static int answer(struct Tdo* t, uint8_t* out) {
 			d->sectors = in[5] << 8 | in[6];
 			d->dataLength = d->dataRead = 0;
 			d->flags |= FLAG_SPINNING;
-			d->sectorAt = d->sectors ? t->cpu.time + ANSWER_TIME + seekTime(t, from, d->lba) + sectorTime(t) : TDO_NEVER;
+			d->sectorAt = d->sectors ? t->cpu.time + tdoTicks(t, ANSWER_TIME) + seekTime(t, from, d->lba) + sectorTime(t) : TDO_NEVER;
 		}
 		return 0;
 	case 0x80:
@@ -225,7 +226,7 @@ void driveCommand(struct Tdo* t, uint8_t value) {
 	d->status[length + 1] = d->flags;
 	d->statusLength = (uint8_t) (length + 2);
 	// A read's answer comes after its last sector
-	d->statusAt = in[0] == 0x10 && d->sectors ? TDO_NEVER : t->cpu.time + ANSWER_TIME;
+	d->statusAt = in[0] == 0x10 && d->sectors ? TDO_NEVER : t->cpu.time + tdoTicks(t, ANSWER_TIME);
 	tdoDue(t, driveNext(t));
 }
 
@@ -272,7 +273,7 @@ void driveRun(struct Tdo* t) {
 		}
 		d->dataRead = 0;
 		if (!--d->sectors) {
-			d->statusAt = t->now + ANSWER_TIME;
+			d->statusAt = t->now + tdoTicks(t, ANSWER_TIME);
 		}
 		tdoLog(t, "sector %d: %02x %02x %02x %02x %02x %02x %02x %02x", d->lba - 1, d->data[0], d->data[1], d->data[2], d->data[3],
 			d->data[4], d->data[5], d->data[6], d->data[7]);

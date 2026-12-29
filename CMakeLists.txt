@@ -29,7 +29,7 @@ if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/arqulators/CMakeLists.txt)
 endif()
 add_subdirectory(arqulators)
 
-add_library(arq_3do STATIC src/tdo/tdo.c src/tdo/cpu.c src/tdo/clio.c src/tdo/madam.c src/tdo/cel.c src/tdo/dsp.c src/tdo/video.c src/tdo/drive.c src/tdo/roms.c)
+add_library(arq_3do STATIC src/tdo/tdo.c src/tdo/cpu.c src/tdo/clio.c src/tdo/madam.c src/tdo/cel.c src/tdo/dsp.c src/tdo/video.c src/tdo/drive.c src/tdo/roms.c src/tdo/cheats.c)
 # The recompiler, where it has a backend
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
 	target_sources(arq_3do PRIVATE src/tdo/jit.c src/tdo/a64/backend.c src/tdo/dsp-jit.c src/tdo/a64/dsp-backend.c)

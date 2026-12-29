@@ -14,6 +14,8 @@ void controlsDescribe(retro_environment_t cb);      // and what their buttons ar
 void controlsOptions(retro_environment_t cb);
 void controlsDevice(unsigned port, unsigned device);
 void controlsCabinet(enum TdoCabinet cabinet);      // an arcade game has its cabinet's controls, whatever the ports say
+struct Crop { int left, right, top, bottom; };
+void controlsCrop(const struct Crop* crop);         // what is cut off the picture's edges: a gun is aimed at the rest
 void controlsReset(void);
 void controlsRead(struct Tdo* t, retro_input_state_t state);
 void controlsDraw(struct Tdo* t);                   // the crosshairs, over the finished picture

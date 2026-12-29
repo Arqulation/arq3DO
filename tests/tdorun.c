@@ -65,6 +65,7 @@ static void picture(const char* name, const uint32_t* dots, int scale) {
 }
 
 // With -2, the one at twice the size goes beside it, its name with an x at the end
+static struct TdoCheats cheats;
 static void pictures(const char* name) {
 	picture(name, t.picture, 1);
 	if (t.sharp) {
@@ -99,7 +100,7 @@ int main(int argc, char** argv) {
 	bool replay = false, speed = false, recompiler = false, states = false, twice = false;
 	int sample = 0;
 
-	while ((option = getopt(argc, argv, "2d:k:n:s:e:m:b:ltSp:a:N:D:JHFP:")) != -1) {
+	while ((option = getopt(argc, argv, "2d:k:n:s:e:m:b:ltSp:a:N:D:JHFP:C:R:K:V:")) != -1) {
 		switch (option) {
 		case 'd': disc = optarg; break;
 		case 'k': kanji = optarg; break;
@@ -125,6 +126,15 @@ int main(int argc, char** argv) {
 		case 'S': speed = true; break;
 		case 'J': recompiler = true; break;
 		case '2': twice = true; break;
+		case 'C': t.faster = atoi(optarg) / 25 - 4; break;        // the clock, in percent
+		case 'R': t.discRate = atoi(optarg); break;
+		case 'K': t.discSeek = atoi(optarg); break;
+		case 'V':
+			if (!cheatsAdd(&cheats, optarg)) {
+				fprintf(stderr, "no cheat: %s\n", optarg);
+				return 1;
+			}
+			break;
 		case 'F': padFirst = true; break;
 		case 'P': {
 			char kind = 0;
@@ -202,6 +212,7 @@ int main(int argc, char** argv) {
 				}
 				d->z = 512;
 			}
+			cheatsApply(&t, &cheats);
 			tdoRunField(&t);
 			clock_t const ran = clock();
 			uint32_t const hash = (uint32_t) crc32(0, (const uint8_t*) t.picture, tdoWidth(&t) * tdoHeight(&t) * 4);

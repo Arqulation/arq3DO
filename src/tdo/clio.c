@@ -55,7 +55,7 @@ enum { TIMER_ON = 1, TIMER_RELOAD = 2, TIMER_CASCADE = 4 };
 
 // The timers' tick is the slack register's count and 64 more, at 25 MHz: the 336 the ROMs write there makes
 // it 16 us exactly.
-static int64_t tick(const struct Tdo* t) { return t->clio.slack + 64; }
+static int64_t tick(const struct Tdo* t) { return tdoTicks(t, t->clio.slack + 64); }
 
 void clioReset(struct Tdo* t, bool watchdog) {
 	t->clio.cstat = watchdog ? CSTAT_WATCHDOG : CSTAT_POWER;
@@ -199,7 +199,7 @@ uint32_t clioRead(struct Tdo* t, uint32_t offset) {
 	case REG_CSTAT:
 		return c->cstat;
 	case REG_HCNT:
-		return (uint32_t) (t->cpu.time > t->video.lineAt ? 0 : 1600 - (t->video.lineAt - t->cpu.time)) / 2;
+		return (uint32_t) (t->cpu.time > t->video.lineAt ? 0 : 1600 - (t->video.lineAt - t->cpu.time) * 4 / (4 + t->faster)) / 2;
 	case REG_VCNT:
 		return (uint32_t) t->video.field << 11 | t->video.line;
 	case REG_SEED:

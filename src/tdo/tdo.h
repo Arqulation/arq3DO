@@ -235,6 +235,10 @@ struct Tdo {
 	uint8_t ramCode[TDO_RAM_SIZE / 4 + 16];
 	struct TdoDspOp dspOps[0x200];  // by address; kind 0: not worked out
 	bool dspChanged;              // the DSP's program has, since those were worked out
+	// How it differs from the real one, by the player's wish; all 0: not at all
+	int faster;                   // the CPU's and the cel engine's clock, in quarters more (or less) than theirs
+	int discRate, discSeek;       // the drive reads and seeks this many times as fast (0 too: 1)
+	bool unseen;                  // nobody will see this field: its picture isn't made
 	struct TdoSharp* sharp;       // NULL: the picture is only the console's own
 	struct DspJit* dspJit;        // its recompiler (dsp-jit.h), or NULL
 	uint32_t rom[TDO_ROM_SIZE / 4], kanji[TDO_ROM_SIZE / 4];
@@ -261,11 +265,22 @@ struct TdoSharp {
 	bool straight;
 	uint32_t picture[TDO_MAX_WIDTH * TDO_MAX_HEIGHT * 4];
 };
+// Values kept in memory for the player (cheats.c)
+enum { TDO_CHEATS = 256 };
+struct TdoCheat { uint32_t address, value; int size; };
+struct TdoCheats { struct TdoCheat all[TDO_CHEATS]; int count; };
+void cheatsClear(struct TdoCheats* c);
+bool cheatsAdd(struct TdoCheats* c, const char* code);   // false: it can't be read, and nothing of it is taken
+void cheatsApply(struct Tdo* t, const struct TdoCheats* c);
+
 void sharpSet(struct Tdo* t, bool on);
 void sharpForget(struct Tdo* t, uint32_t from, uint32_t size);
 
 // ---- tdo.c: the machine
 
+// All time is counted in the CPU's ticks. With a faster CPU nothing changes for it: everything else takes more of them.
+// (What takes the bus from it, too, so that it gets as much more done as its clock says)
+static inline int64_t tdoTicks(const struct Tdo* t, int64_t ticks) { return ticks * (4 + t->faster) >> 2; }
 void tdoPower(struct Tdo* t);     // the ROMs, disc and region set by then
 void tdoRunField(struct Tdo* t);  // one field: 1/60 s, or 1/50
 int tdoWidth(const struct Tdo* t);
@@ -277,7 +292,7 @@ void tdoSaveState(const struct Tdo* t, void* data);
 // After going somewhere else entirely, sharpForget)
 bool tdoLoadState(struct Tdo* t, const void* data, size_t size);
 // Something else has the memory for so many ticks, and the CPU waits
-static inline void tdoBus(struct Tdo* t, int ticks) { t->cpu.time += ticks; }
+static inline void tdoBus(struct Tdo* t, int ticks) { t->cpu.time += (ticks * (4 + t->faster) + 2) >> 2; }
 void tdoLog(struct Tdo* t, const char* format, ...) __attribute__((format(printf, 2, 3)));
 
 // The CPU's bus. Bytes are in big-endian order: byte 0 of a word is its top one.

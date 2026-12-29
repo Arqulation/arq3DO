@@ -31,7 +31,7 @@ enum {
 
 void videoReset(struct Tdo* t) {
 	struct TdoVideo* const v = &t->video;
-	v->lineAt = 1600;
+	v->lineAt = tdoTicks(t, 1600);
 	for (int i = 0; i < 32; i++) {
 		v->clut[i] = (uint32_t) (i << 3 | i >> 2) * 0x010101;
 	}
@@ -193,7 +193,8 @@ void videoLine(struct Tdo* t) {
 		v->field ^= 1;
 	}
 	// A line is 1560 halves of the 12.27 MHz dot clock; PAL's is 64 us
-	v->lineAt += t->pal ? 1603 : 1592;
+	int const ticks = t->pal ? 1603 : 1592;
+	v->lineAt += tdoTicks(t, ticks * (v->line + 1)) - tdoTicks(t, ticks * v->line);
 	tdoBus(t, BUS_REFRESH);
 	for (int i = 0; i < 2; i++) {
 		if (v->line == (t->clio.vint[i] & 0x7FF)) {
@@ -219,7 +220,7 @@ void videoLine(struct Tdo* t) {
 	}
 	v->running &= v->left != 0;
 	int const shown = v->line - FIRST_SHOWN;
-	if (shown >= 0 && shown < tdoHeight(t)) {
+	if (shown >= 0 && shown < tdoHeight(t) && !t->unseen) {
 		drawLine(t, &t->picture[shown * tdoWidth(t)]);
 		if (t->sharp) {
 			drawLine2x(t, &t->sharp->picture[shown * tdoWidth(t) * 4]);
