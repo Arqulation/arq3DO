@@ -17,6 +17,8 @@
 	.equ NVRAM, 0x03140000
 	@ CLIO's registers
 	.equ CSTAT, 0x28
+	.equ CSTAT_DISC, 0x40
+	.equ ADBIO, 0x84
 	.equ VCNT, 0x34
 	.equ CHANGED, 0x410
 	.equ SELECT, 0x500
@@ -63,6 +65,15 @@ _start:
 
 cold:
 	msr cpsr_cxsf, #0xD3           @ supervisor, no interrupts
+	@ A system that finds its disc changed starts the ARM again, and only that. Everything has to: the watchdog does it
+	mov r0, #CLIO
+	ldr r1, [r0, #CSTAT]
+	tst r1, #CSTAT_DISC
+	movne r1, #0
+	strne r1, [r0, #CSTAT]
+	movne r1, #0xC8
+	strne r1, [r0, #ADBIO]
+1:	bne 1b
 	mov r0, #MADAM
 	mov r1, #0x29                  @ 2 MB of DRAM and 1 MB of VRAM
 	str r1, [r0, #4]
