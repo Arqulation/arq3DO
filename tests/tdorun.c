@@ -15,6 +15,7 @@
 //               the gun points there (0 to 65535), the stick is held there (0 to 1023). Its buttons are the upper 16 bits of -b's
 //   -F          the pad is the first in the chain, and those come after it
 //   -J          with the recompiler
+//   -E          a European console (PAL), whatever the ROM is
 //   -2          draws a picture of twice the size as well
 //   -H          a hash of everything a state has, after each field
 //   -t          hashes the memory too at the end, and checks that a state halfway replays the same
@@ -98,10 +99,10 @@ int main(int argc, char** argv) {
 	const char *disc = NULL, *kanji = NULL, *shot = NULL, *dump = NULL, *sound = NULL, *nvram = NULL, *second = NULL;
 	int secondAt = -1;
 	int fields = 600, every = 0, option;
-	bool replay = false, speed = false, recompiler = false, states = false, twice = false;
+	bool replay = false, speed = false, recompiler = false, states = false, twice = false, european = false;
 	int sample = 0;
 
-	while ((option = getopt(argc, argv, "2d:k:n:s:e:m:b:ltSp:a:N:D:JHFP:C:R:K:V:")) != -1) {
+	while ((option = getopt(argc, argv, "2d:k:n:s:e:m:b:ltSp:a:N:D:JHFEP:C:R:K:V:")) != -1) {
 		switch (option) {
 		case 'd': disc = optarg; break;
 		case 'k': kanji = optarg; break;
@@ -140,6 +141,7 @@ int main(int argc, char** argv) {
 			}
 			break;
 		case 'F': padFirst = true; break;
+		case 'E': european = true; break;
 		case 'P': {
 			char kind = 0;
 			struct TdoDevice d = { 0 };
@@ -164,7 +166,7 @@ int main(int argc, char** argv) {
 		return 2;
 	}
 	printf("ROM: %s\n", which >= 0 ? tdoRoms[which].name : "not one of the known ones");
-	t.pal = which >= 0 && tdoRoms[which].pal;
+	t.pal = european || (which >= 0 && tdoRoms[which].pal);
 	t.hasKanji = kanji;
 	if (disc && !(t.disc = discOpen(disc))) {
 		fprintf(stderr, "%s: not a disc\n", disc);
