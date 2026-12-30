@@ -594,7 +594,7 @@ struct Site* jitRecordSite(struct Block* block, uint32_t offset, uint32_t pc) {
 
 // The instruction compiled code called out for, from the return address. Each block's sites are in code order.
 static const struct SiteCacheEntry* findSite(struct Jit* jit, uint8_t* ret) {
-	struct SiteCacheEntry* cached = &jit->siteCache[((uintptr_t) ret >> 2) & (SITE_CACHE_SIZE - 1)];
+	struct SiteCacheEntry* cached = &jit->siteCache[((uintptr_t) ret >> jit->codeAlign) & (SITE_CACHE_SIZE - 1)];
 	if (cached->ret == ret) {
 		return cached;
 	}
@@ -1598,9 +1598,11 @@ static void jitInit(struct Tdo* t, enum TdoCore core) {
 	}
 	jit->core = core;
 	jit->backend = &jitOpsBackend;
+	jit->codeAlign = 4;
 #ifndef TDO_NO_NATIVE
 	if (core == CORE_RECOMPILER && (jit->code = mapCode(jit->codeSize, true))) {
 		jit->backend = &jitNativeBackend;
+		jit->codeAlign = 2;
 	}
 #endif
 	if (!jit->code) {

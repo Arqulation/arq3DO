@@ -8,7 +8,10 @@
 union Op {
 	struct {
 		const void* run;
-		uint8_t a, b, c, d;
+		union {
+			struct { uint8_t a, b, c, d; };
+			uint16_t total;           // a check's time
+		};
 		union {
 			uint32_t imm;
 			int32_t rel;              // how far on another operation is, in bytes
@@ -44,6 +47,10 @@ enum {
 	ALU_OPS(X)
 #undef X
 #define X(N, passes) OP_SKIP_##N,
+	CONDITIONS(X)
+#undef X
+	// Conditional jumps, and with the check they go to made too
+#define X(N, passes) OP_BRANCH_##N, OP_BRANCH_##N##_CHECK,
 	CONDITIONS(X)
 #undef X
 	// Each load and store: a base and a constant, a base and a register, and an address worked out before it. Each has a
@@ -109,6 +116,9 @@ static __attribute__((noinline)) int opsRun(struct Tdo* t, const union Op* op, c
 #define X(N, passes) &&SKIP_##N,
 		CONDITIONS(X)
 #undef X
+#define X(N, passes) &&BRANCH_##N, &&BRANCH_##N##_CHECK,
+		CONDITIONS(X)
+#undef X
 #define X(N) &&N##_AT_I, &&N##_AT_I_CHECK, &&N##_AT_R, &&N##_AT_R_CHECK, &&N##_AT_A, &&N##_AT_A_CHECK,
 		ACCESSES(X)
 #undef X
@@ -135,7 +145,7 @@ static __attribute__((noinline)) int opsRun(struct Tdo* t, const union Op* op, c
 #define GO() goto *op->run
 #define NEXT() do { ++op; GO(); } while (0)
 	// Leaves unless the instructions up to the next check end before something is due
-#define CHECK() if (RARE(now + (int32_t) op->a + (op->b << 8) >= 0)) { op = RELATIVE(op, op->rel); GO(); }
+#define CHECK() if (RARE(now + op->total >= 0)) { op = RELATIVE(op, op->rel); GO(); }
 	// The next operation, which is a check, made here
 #define NEXT_CHECK() do { ++op; CHECK(); NEXT(); } while (0)
 	FILL();
@@ -173,6 +183,12 @@ static __attribute__((noinline)) int opsRun(struct Tdo* t, const union Op* op, c
 
 	// A condition that fails goes past what it's on. The fetch counts either way.
 #define X(N, passes) SKIP_##N: now += op->d; if (passes) { NEXT(); } op = RELATIVE(op, op->rel); GO();
+	CONDITIONS(X)
+#undef X
+	// d and c: the time when it fails and when it jumps
+#define X(N, passes) \
+	BRANCH_##N: if (passes) { now += op->c; op = RELATIVE(op, op->rel); GO(); } now += op->d; NEXT(); \
+	BRANCH_##N##_CHECK: if (passes) { now += op->c; op = RELATIVE(op, op->rel); CHECK(); NEXT(); } now += op->d; NEXT();
 	CONDITIONS(X)
 #undef X
 

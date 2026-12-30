@@ -120,10 +120,15 @@ static void emitUndoLate(struct Compiler* c, const struct Inst* in) {
 }
 
 // Jumps to the block at an address: at first to what leaves for the run loop to link it
-static struct Link* emitLinkTo(struct Compiler* c, uint32_t pc) {
-	uint8_t const time = takePending(c);
+static struct Link* linkHere(struct Compiler* c, uint32_t pc) {
 	struct Link* const link = &c->links[c->linkCount++];
 	*link = (struct Link) { .site = c->p, .targetKey = pc, .from = c->block };
+	return link;
+}
+
+static struct Link* emitLinkTo(struct Compiler* c, uint32_t pc) {
+	uint8_t const time = takePending(c);
+	struct Link* const link = linkHere(c, pc);
 	emit(c, OP_JUMP)->d = time;
 	return link;
 }
@@ -408,6 +413,15 @@ static bool emitOne(struct Compiler* c, const struct Inst* in) {
 		return !leaves(in);
 	}
 	uint8_t const time = takePending(c);
+	if (in->kind == I_B && !in->link && !c->idle && !jitStepOnly(in) && time + FIRST + NEXT < 256) {
+		linkHere(c, in->target);
+		int const kind = OP_BRANCH_EQ + 2 * in->cond;
+		union Op* const branch = emit(c, kind);
+		branch->a = 1 + in->cond;     // (for backendPatchJump)
+		branch->c = time + FIRST + NEXT;
+		branch->d = time;
+		return true;
+	}
 	union Op* const skip = emit(c, OP_SKIP_EQ + in->cond);
 	skip->d = time;
 	emitBody(c, in);
@@ -458,8 +472,7 @@ static void emitCheck(struct Compiler* c, int index, int most) {
 	}
 	int const total = c->pending + most;
 	union Op* const op = emit(c, OP_CHECK);
-	op->a = (uint8_t) total;
-	op->b = (uint8_t) (total >> 8);
+	op->total = (uint16_t) total;
 	c->stubs[c->stubCount++] = (struct Stub) { op, c->insts[index].address, c->pending, index };
 }
 
@@ -572,7 +585,8 @@ static bool compileInStretch(struct Jit* jit, struct Block* block, struct Inst* 
 static void backendPatchJump(uint8_t* from, const void* target) {
 	union Op* const op = (union Op*) (void*) from;
 	op->rel = distance(op, target);
-	op->run = opsTable[((const union Op*) target)->run == opsTable[OP_CHECK] ? OP_JUMP_CHECK : OP_JUMP];
+	bool const check = ((const union Op*) target)->run == opsTable[OP_CHECK];
+	op->run = opsTable[op->a ? OP_BRANCH_EQ + 2 * (op->a - 1) + check : check ? OP_JUMP_CHECK : OP_JUMP];
 }
 
 static int enter(struct Tdo* t, void* entry) { return opsRun(t, entry, NULL); }

@@ -197,6 +197,7 @@ struct Jit {
 	struct Tdo* t;
 	const struct JitBackend* backend;
 	enum TdoCore core;            // what was asked for
+	int codeAlign;                // what the places in its code are multiples of, as a shift
 	// Loops compiled code may go round: from a block ending in a branch back to an earlier one (the head) through that
 	// branch, with how many times something was due in one of their blocks
 	struct { uint32_t head, end, hits, frame; } idleSpans[IDLE_SPANS];
