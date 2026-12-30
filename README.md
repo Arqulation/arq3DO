@@ -37,4 +37,4 @@ without a frontend; `tests/tdorun.c` lists what it takes.
 
 GPL-2.0-or-later (see [LICENSE](LICENSE)). The shared parts in `arqulators` list their own.
 The letters of the BIOS's intro are drawn from Chakra Petch, its Japanese characters from Noto Sans CJK (both SIL Open
-Font License 1.1).
+Font License 1.1; [src/bios/kanji/OFL.txt](src/bios/kanji/OFL.txt) is the latter's).

@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Makes kanji.inc, arq3DO's own second ROM: the Japanese characters that games draw their text with.
 
-make.py [NotoSansCJK-Regular.ttc] [FILE for the whole ROM]. The glyphs are Noto Sans CJK's (SIL Open Font License 1.1).
+make.py [NotoSansCJK-Regular.ttc] [FILE for the whole ROM]. The glyphs are Noto Sans CJK's (SIL Open Font License 1.1, OFL.txt).
 
 The ROM is a volume named rom2, laid out as a disc is, with one file, System/Graphics/Fonts/Kanji16.4: a header of
 33 words, then the half-width characters (8x16) and the others (16x16), 4 bits a pixel, in the order of their Shift-JIS
@@ -74,7 +74,7 @@ assert len(volume) + len(pixels) // 2 <= ROM
 packed = zlib.compress(volume + bytes(pixels[i] << 6 | pixels[i + 1] << 4 | pixels[i + 2] << 2 | pixels[i + 3] for i in range(0, len(pixels), 4)), 9)
 
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "kanji.inc"), "w") as out:
-    out.write("// Made by make.py from Noto Sans CJK (Copyright 2014-2021 Adobe, SIL Open Font License 1.1)\n")
+    out.write("// Made by make.py from Noto Sans CJK (Copyright 2014-2021 Adobe, SIL Open Font License 1.1: OFL.txt)\n")
     for i in range(0, len(packed), 32):
         out.write(",".join(map(str, packed[i:i + 32])) + ",\n")
 if len(sys.argv) > 2:
