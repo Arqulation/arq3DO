@@ -190,8 +190,15 @@ start_disc:
 	ldr r0, =registers             @ (only the old ones start at 0x10000)
 	ldr r0, [r0, #36]
 	cmp r0, #0x10000
-	ldreq r0, =VRAM_END - 0x4000
-	streq r0, [r1, #below - services]
+	bne 1f
+	ldr r0, =pal_branch
+	ldr r0, [r0]
+	str r0, [r1, #4]
+	ldr r0, =pal
+	mov r1, #pal_end - pal
+	ldr r2, =SERVICES
+	add r2, r2, #pal - services
+	bl copy
 1:	bl intro_wait
 	mov r0, #BUFFER
 	ldr r1, =OWN
@@ -376,15 +383,34 @@ services:
 	b 1f
 	b 3f                           @ what is the hardware numbered r0? Below 0: there is none
 	b 4f
+	@ Many systems count these before they ask for one, up to the first nought. Without one at +0x14 they take what is
+	@ at +0x18 for the count, and call +0x28 too
+	.space 0x40 - 5 * 4
 1:	mov r0, #0
 	mov pc, lr
-2:	ldr r2, below
-	cmp r2, #0
-	beq 7f
-	@ The oldest systems know nothing of PAL: their display list has two dark lines above the picture, and below it shows
-	@ what comes after it in memory. The others' have 27 there. By the time one asks about its next part, it has made
-	@ its list, once and for all, near the end of the VRAM: entries of no picture, with twice the same address. The last
-	@ is for no lines at all, and leads back to the first, whose one bright line would show at the bottom
+2:	mov r0, #1
+	mov pc, lr
+3:	sub r0, r0, #0x10000
+	cmp r0, #2
+	beq 4f
+	sub r0, r0, #0x10000
+	cmp r0, #4                     @ 0x20004: the television
+	ldreq r0, television
+	mvnne r0, #0
+	mov pc, lr
+4:	mvn r0, #1
+	mov pc, lr
+television:
+	.word NTSC
+services_end:
+
+@ Copied after them for the oldest systems on a PAL console, and what they ask of +4 then goes there. They know nothing of
+@ PAL: their display list has two dark lines above the picture, and below it shows what comes after it in memory. The
+@ others' have 27 there. By the time one asks about its next part, it has made its list, once and for all, near the end of
+@ the VRAM: entries of no picture, with twice the same address. The last is for no lines at all, and leads back to the
+@ first, whose one bright line would show at the bottom
+pal:
+	mov r2, #VRAM_END - 0x4000
 	ldr r12, two_lines
 5:	ldr r3, [r2], #4
 	mov r1, #0
@@ -404,25 +430,13 @@ services:
 	streq r1, [r2, #-4]
 6:	cmp r2, #VRAM_END
 	blo 5b
-7:	mov r0, #1
+	mov r0, #1
 	mov pc, lr
-below:
-	.word 0                        @ where to look for it, or 0
 two_lines:
 	.word 0x4402
-3:	sub r0, r0, #0x10000
-	cmp r0, #2
-	beq 4f
-	sub r0, r0, #0x10000
-	cmp r0, #4                     @ 0x20004: the television
-	ldreq r0, television
-	mvnne r0, #0
-	mov pc, lr
-4:	mvn r0, #1
-	mov pc, lr
-television:
-	.word NTSC
-services_end:
+pal_end:
+pal_branch:
+	.word 0xEA000000 | (pal - services - 12) / 4    @ (b pal, from +4)
 
 no_misc:
 	mov pc, lr
