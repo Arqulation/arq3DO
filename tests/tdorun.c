@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
 // tdorun ROM [-d DISC] [-k KANJI-ROM] [-n FIELDS] [-s NAME.ppm] [-e EVERY] [-l] [-m RAM-DUMP] [-b BUTTONS,FROM,TO] [-a SOUND]
-// The machine without a frontend: runs so many fields and prints the picture's hash each time it changes.
+// (ROM can be "own": arq3DO's.) The machine without a frontend: runs so many fields and prints the picture's hash each time it changes.
 //   -e EVERY    a picture (NAME-FIELD.ppm) every so many fields; without it, one of the last field
 //   -l          the machine's log on stderr
 //   -S          the speed over each 300 fields, and the slowest 60 (host time; in percent of the console's; without the time the hashes take)
@@ -78,6 +78,10 @@ static void pictures(const char* name) {
 }
 
 static bool loadRom(const char* path, uint32_t* rom, int* which) {
+	if (!strcmp(path, "own")) {
+		tdoOwnRom(rom);
+		return true;
+	}
 	static uint8_t data[TDO_ROM_SIZE + 1];
 	FILE* const f = fopen(path, "rb");
 	size_t const size = f ? fread(data, 1, sizeof(data), f) : 0;
@@ -165,7 +169,7 @@ int main(int argc, char** argv) {
 	if (optind >= argc || !loadRom(argv[optind], t.rom, &which) || (kanji && !loadRom(kanji, t.kanji, NULL))) {
 		return 2;
 	}
-	printf("ROM: %s\n", which >= 0 ? tdoRoms[which].name : "not one of the known ones");
+	printf("ROM: %s\n", which >= 0 ? tdoRoms[which].name : strcmp(argv[optind], "own") ? "not one of the known ones" : "arq3DO's own");
 	t.pal = european || (which >= 0 && tdoRoms[which].pal);
 	t.hasKanji = kanji;
 	if (disc && !(t.disc = discOpen(disc))) {

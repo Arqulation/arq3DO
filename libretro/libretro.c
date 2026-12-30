@@ -34,7 +34,7 @@ static bool loaded;
 			{ "24", NULL }, { NULL, NULL } }
 static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_3do_bios", "Console", NULL,
-		"Whose console it is, by its ROM in the system folder. Auto takes the first one found, in this order. Arcade games always use their own board's. Applies on Restart.",
+		"Whose console it is, by its ROM in the system folder. Auto takes the first one found, in this order. Without any, arq3DO's own BIOS starts the disc, as a European console if one is chosen here. Arcade games use their own board's. Applies on Restart.",
 		NULL, "system", { { "auto", "Auto" }, { "fz10", "Panasonic FZ-10" }, { "fz1", "Panasonic FZ-1" }, { "goldstar", "Goldstar GDO-101M" },
 			{ "try", "Sanyo TRY (Japan)" }, { "fz1j", "Panasonic FZ-1 (Japan)" }, { "fz10j", "Panasonic FZ-10 (Japan)" },
 			{ "fz10e", "Panasonic FZ-10 (Europe)" }, { "fz1e", "Panasonic FZ-1 (Europe)" }, { NULL, NULL } }, "auto" },
@@ -388,19 +388,20 @@ bool retro_load_game(const struct retro_game_info* game) {
 	controlsCabinet(cabinet);
 	// (an arcade game runs on nothing but its own board)
 	const char* const wanted = cabinet != TDO_CONSOLE ? "alg" : option ? option : "auto";
-	int const rom = findRoms(wanted);
+	int rom = findRoms(wanted);
+	if (rom < 0 && cabinet == TDO_CONSOLE && strcmp(wanted, "auto")) {
+		rom = findRoms("auto");
+	}
 	if (rom < 0) {
-		closeDisc();
-		arqLoadError(environ_cb, logger, "arq3DO", "the %s's ROM (%s) isn't in the system folder", usualRom(wanted)->name, usualRom(wanted)->file);
-		return false;
+		tdoOwnRom(tdo.rom);
 	}
 	if (logger) {
-		logger(RETRO_LOG_INFO, "arq3DO: %s\n", tdoRoms[rom].name);
+		logger(RETRO_LOG_INFO, "arq3DO: %s\n", rom < 0 ? "no console's ROM in the system folder: arq3DO's own BIOS" : tdoRoms[rom].name);
 	}
-	if (tdoRoms[rom].kanji && !tdo.hasKanji) {
+	if (rom >= 0 && tdoRoms[rom].kanji && !tdo.hasKanji) {
 		arqLoadError(environ_cb, logger, "arq3DO", "without the characters' ROM (panafz1j-kanji.bin), Japanese text is missing");
 	}
-	tdo.pal = tdoRoms[rom].pal;
+	tdo.pal = rom < 0 ? usualRom(wanted)->pal : tdoRoms[rom].pal;
 	tdoPower(&tdo);
 	loaded = true;
 	controlsDescribe(environ_cb);

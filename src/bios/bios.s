@@ -14,6 +14,7 @@
 
 	.equ CLIO, 0x03400000
 	.equ MADAM, 0x03300000
+	.equ NVRAM, 0x03140000
 	@ CLIO's registers
 	.equ CSTAT, 0x28
 	.equ VCNT, 0x34
@@ -120,6 +121,7 @@ main:
 	mov r0, #SCREEN
 	mov r1, #VRAM_END
 	bl clear
+	bl battery
 	bl region
 	bl display
 	bl drive_open
@@ -162,6 +164,36 @@ clear:
 	cmp r0, r1
 	blo 1b
 	ldmfd sp!, {r4-r9, pc}
+
+@ The battery's memory, a byte to a word: made an empty volume if it isn't one. That is a label like a disc's and a list
+@ of blocks, the first of which holds nothing and the second all that is free
+battery:
+	stmfd sp!, {r4, lr}
+	ldr r0, =NVRAM
+	ldr r1, [r0]
+	ldr r2, [r0, #4]
+	and r1, r1, #0xFF
+	and r2, r2, #0xFF
+	cmp r1, #1
+	cmpeq r2, #0x5A
+	ldmeqfd sp!, {r4, pc}
+	mov r1, #0
+	add r2, r0, #0x20000
+1:	str r1, [r0], #4
+	cmp r0, r2
+	blo 1b
+	ldr r4, =volume
+2:	ldmia r4!, {r1, r2}            @ where a word goes, and the word; the last is where nothing is
+	cmp r1, #0
+	ldmltfd sp!, {r4, pc}
+	ldr r0, =NVRAM
+	add r0, r0, r1, lsl #2
+	mov r3, #4
+3:	mov r2, r2, ror #24            @ (the top byte first)
+	str r2, [r0], #4
+	subs r3, r3, #1
+	bne 3b
+	b 2b
 
 @ ---- The picture
 
@@ -484,6 +516,31 @@ bad_read:	.asciz "The disc can't be read"
 		.asciz "it should start with."
 	.align 2
 lines:		.word 0
+
+	.equ BLOCKS, 0x84              @ in the battery's memory, after its label
+	.equ HEAD, 0x14
+	.equ FREE, BLOCKS + HEAD
+volume:
+	.word 0x00, 0x015A5A5A
+	.word 0x04, 0x5A5A0200         @ linked blocks
+	.ascii "\0\0\0\50nvra\0\0\0\54m\0\0\0"
+	.word 0x48, 0xFFFFFFFF         @ its number, the size of a block, how many
+	.word 0x4C, 1
+	.word 0x50, 0x8000
+	.word 0x54, 0xFFFFFFFE         @ its folder's number, and where that is
+	.word 0x5C, 1
+	.word 0x64, BLOCKS
+	.word BLOCKS, 0x855A02B6       @ what a block is, the next, the last, its size, and its head's
+	.word BLOCKS + 4, FREE
+	.word BLOCKS + 8, FREE
+	.word BLOCKS + 12, HEAD
+	.word BLOCKS + 16, HEAD
+	.word FREE, 0x7AA565BD
+	.word FREE + 4, BLOCKS
+	.word FREE + 8, BLOCKS
+	.word FREE + 12, 0x8000 - FREE
+	.word FREE + 16, HEAD
+	.word -1, 0
 
 @ The settings a disc's system finds
 hardware:

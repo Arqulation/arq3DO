@@ -53,6 +53,14 @@ void tdoSetRom(uint32_t* rom, const uint8_t* data, size_t size) {
 	}
 }
 
+// arq3DO's own, for who has no console's (src/bios)
+void tdoOwnRom(uint32_t* rom) {
+	static const uint8_t own[] = {
+#include "../bios/bios.inc"
+	};
+	tdoSetRom(rom, own, sizeof(own));
+}
+
 // The arcade games' discs carry nothing that says so: they are known by the numbers in their labels
 enum TdoCabinet tdoCabinet(struct Disc* disc) {
 	static const struct { uint32_t number; enum TdoCabinet cabinet; } arcade[] = {
