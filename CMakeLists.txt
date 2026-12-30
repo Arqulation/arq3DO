@@ -67,6 +67,9 @@ add_executable(tdorun tests/tdorun.c)
 target_link_libraries(tdorun arq_3do ZLIB::ZLIB m)
 add_executable(matrixtest tests/matrixtest.c)
 target_link_libraries(matrixtest arq_3do)
+# Random programs on the three ways of running the CPU and the DSP
+add_executable(cputest tests/cputest.c)
+target_link_libraries(cputest arq_3do ZLIB::ZLIB m)
 
 # The libretro core, with Arqulators' libretro pieces (core options, files)
 add_library(arq_3do_libretro SHARED libretro/libretro.c libretro/controls.c)

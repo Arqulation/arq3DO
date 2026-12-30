@@ -26,6 +26,9 @@ and isn't planned.
    are kept, and the pixels of a shrunken cel that cover nothing cost little. Cels that lie on their side and
    walls with a slanted top are drawn a column at a time. The sound DSP's program is compiled too
    (src/tdo/dsp-jit.c).
+   Where no code may be made, or the host has no backend, a block interpreter runs the same blocks as operations in C, for
+   the ARM60 and the sound DSP (`src/tdo/ops`). It takes a third less time than the plain interpreter. `cputest` runs random
+   programs on all three and compares everything after each field.
 6. **The light gun, mouse and flight stick; then the arcade boards built on the console.** (started: src/tdo/madam.c has
    what each answers the console, as the drivers in the consoles' ROMs and on a disc read it;
    those drivers read all three right, and a light-gun game's menu is played with the gun) The three games of the arcade
