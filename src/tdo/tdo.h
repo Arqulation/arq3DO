@@ -165,9 +165,11 @@ struct TdoDrive {
 	uint8_t mediaChanged;
 	uint16_t sectorSize;
 	bool subcode;                 // 96 bytes of it after each sector
-	int32_t lba;
-	uint32_t sectors;             // left to read
-	int64_t sectorAt;
+	int32_t lba;                  // the next sector to hand over
+	int32_t head;                 // and the next one the head reads: those between are in the drive's buffer
+	uint32_t sectors;             // left to hand over
+	int64_t sectorAt;             // the head is past the next one
+	int64_t handAt;               // the next one from the buffer can be handed over
 	uint8_t data[2352 + 96];
 	uint16_t dataLength, dataRead;
 };
@@ -387,7 +389,9 @@ uint8_t driveData(struct Tdo* t);
 void driveRun(struct Tdo* t);     // what is due by now
 static inline bool driveHasData(const struct Tdo* t) { return t->drive.dataRead < t->drive.dataLength; }
 static inline int64_t driveNext(const struct Tdo* t) {
-	return t->drive.statusAt < t->drive.sectorAt ? t->drive.statusAt : t->drive.sectorAt;
+	const struct TdoDrive* const d = &t->drive;
+	int64_t const next = d->sectorAt < d->handAt ? d->sectorAt : d->handAt;
+	return d->statusAt < next ? d->statusAt : next;
 }
 
 // ---- roms.c

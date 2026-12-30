@@ -5,6 +5,10 @@
 // The CD drive (Matsushita's CR-560-B): commands of seven bytes in, an answer of a few bytes out, and
 // sectors as they come round. The commands are from MAME 0.289's notes on it and what the ROMs expect.
 //
+// The drive has 32 KB of its own that it reads into, also past what it was asked for, until they are full. So a sector
+// taken late, or the next request coming a little after the last, costs a film no turn of the disc. (That it reads on
+// by itself is inferred: films that need nearly all of the drive's speed ask for 32 KB at a time)
+//
 // CD audio is only more sectors: the console's own player reads them with their subcode and plays them through the
 // DSP.
 //
@@ -25,13 +29,23 @@ enum {
 };
 enum {
 	ANSWER_TIME = TDO_CLOCK / 1000000 * 256,
+	HAND_TIME = TDO_CLOCK / 1000000 * 100,        // from one sector of the buffer to the next (a guess)
+	BUFFER = 32768,
 	ERROR_NOT_READY = 0x03,
 	ERROR_ADDRESS = 0x05,
 };
 
+// Nothing is asked for any more, and what the buffer has is dropped
+static void stopReading(struct TdoDrive* d) {
+	d->sectors = 0;
+	d->sectorAt = d->handAt = TDO_NEVER;
+	d->lba = d->head;
+	d->dataLength = d->dataRead = 0;
+}
+
 void driveReset(struct Tdo* t) {
 	struct TdoDrive* const d = &t->drive;
-	d->statusAt = d->sectorAt = TDO_NEVER;
+	d->statusAt = d->sectorAt = d->handAt = TDO_NEVER;
 	d->sectorSize = 2048;
 	d->subcode = false;
 	d->speed = 1;
@@ -42,19 +56,16 @@ void driveReset(struct Tdo* t) {
 // What the drive was doing and had to say is dropped
 void driveStop(struct Tdo* t) {
 	struct TdoDrive* const d = &t->drive;
-	d->statusAt = d->sectorAt = TDO_NEVER;
+	d->statusAt = TDO_NEVER;
 	d->statusReady = false;
 	d->commandLength = 0;
-	d->sectors = 0;
-	d->dataLength = d->dataRead = 0;
+	stopReading(d);
 }
 
 void driveDisc(struct Tdo* t, bool open) {
 	struct TdoDrive* const d = &t->drive;
 	d->flags = (open ? 0 : FLAG_DOOR) | (d->flags & FLAG_DOUBLE) | (t->disc ? FLAG_DISC | FLAG_SPINNING | FLAG_READY : 0);
-	d->sectors = 0;
-	d->sectorAt = TDO_NEVER;
-	d->dataLength = d->dataRead = 0;
+	stopReading(d);
 	// (The tray closing is what it reports)
 	d->mediaChanged = d->changed = !open;
 }
@@ -118,25 +129,34 @@ static int answer(struct Tdo* t, uint8_t* out) {
 			int const size = in[3] << 8 | in[4];
 			d->sectorSize = size > 0 && size <= 2352 ? size : 2048;
 			d->subcode = in[5] & 0x40;
+			d->head = d->lba;
 		} else if (in[1] == 3) {
 			d->speed = in[2] & 0x80 ? 2 : 1;
 			d->flags = (d->flags & ~FLAG_DOUBLE) | (d->speed == 2 ? FLAG_DOUBLE : 0);
 		}
 		return 0;
 	case 0x0B:
-		d->sectors = 0;
-		d->sectorAt = TDO_NEVER;
-		d->dataLength = d->dataRead = 0;
+		stopReading(d);
 		return 0;
 	case 0x10:
 		if (needDisc(t)) {
 			// By minute, second and frame, or by sector
-			int32_t const from = d->lba;
-			d->lba = in[4] & 1 ? in[1] << 16 | in[2] << 8 | in[3] : AMSF_to_LBA(in[1], in[2], in[3]);
+			int32_t const lba = in[4] & 1 ? in[1] << 16 | in[2] << 8 | in[3] : AMSF_to_LBA(in[1], in[2], in[3]);
+			bool const buffered = lba >= d->lba && lba < d->head, goesOn = lba == d->head && d->sectorAt != TDO_NEVER;
+			int32_t const from = d->head;
+			d->lba = lba;
 			d->sectors = in[5] << 8 | in[6];
 			d->dataLength = d->dataRead = 0;
 			d->flags |= FLAG_SPINNING;
-			d->sectorAt = d->sectors ? t->cpu.time + tdoTicks(t, ANSWER_TIME) + seekTime(t, from, d->lba) + sectorTime(t) : TDO_NEVER;
+			int64_t const at = t->cpu.time + tdoTicks(t, ANSWER_TIME);
+			d->handAt = TDO_NEVER;
+			if (d->sectors && buffered) {
+				d->handAt = at;
+				d->sectorAt = d->sectorAt == TDO_NEVER ? at + sectorTime(t) : d->sectorAt;
+			} else if (!goesOn) {
+				d->head = lba;
+				d->sectorAt = d->sectors ? at + seekTime(t, from, lba) + sectorTime(t) : TDO_NEVER;
+			}
 		}
 		return 0;
 	case 0x80:
@@ -218,8 +238,7 @@ void driveCommand(struct Tdo* t, uint8_t value) {
 	d->statusReady = false;
 	d->statusRead = 0;
 	if (in[0] == 0x08) {
-		d->sectors = 0;
-		d->sectorAt = TDO_NEVER;
+		stopReading(d);
 	}
 	d->status[0] = in[0];
 	int const length = answer(t, d->status + 1);
@@ -242,7 +261,40 @@ uint8_t driveStatus(struct Tdo* t) {
 
 uint8_t driveData(struct Tdo* t) {
 	struct TdoDrive* const d = &t->drive;
-	return driveHasData(t) ? d->data[d->dataRead++] : 0;
+	if (!driveHasData(t)) {
+		return 0;
+	}
+	uint8_t const value = d->data[d->dataRead++];
+	if (d->dataRead == d->dataLength && d->sectors && d->lba < d->head) {
+		d->handAt = (t->cpu.time > t->now ? t->cpu.time : t->now) + tdoTicks(t, HAND_TIME) / (t->discRate ? t->discRate : 1);
+		tdoDue(t, d->handAt);
+	}
+	return value;
+}
+
+// A sector goes from the buffer to where the console takes it
+static void handOver(struct Tdo* t) {
+	struct TdoDrive* const d = &t->drive;
+	if (!d->sectors || !t->disc || d->lba >= d->head || driveHasData(t)) {
+		return;
+	}
+	uint8_t raw[2352 + 96];
+	discReadRaw(t->disc, d->lba++, raw);
+	// The size says what is left out: the sync, the header, and a Mode 2 sector's subheader
+	int const from = d->sectorSize > 2340 ? 0 : d->sectorSize > 2336 ? 12 : d->sectorSize == 2048 && raw[15] == 2 ? 24 : 16;
+	memcpy(d->data, raw + from, d->sectorSize);
+	d->dataLength = d->sectorSize;
+	if (d->subcode) {
+		memcpy(d->data + d->sectorSize, raw + 2352, 96);
+		d->dataLength += 96;
+	}
+	d->dataRead = 0;
+	if (!--d->sectors) {
+		d->statusAt = t->now + tdoTicks(t, ANSWER_TIME);
+	}
+	tdoLog(t, "sector %d: %02x %02x %02x %02x %02x %02x %02x %02x", d->lba - 1, d->data[0], d->data[1], d->data[2], d->data[3],
+		d->data[4], d->data[5], d->data[6], d->data[7]);
+	clioDrive(t);
 }
 
 void driveRun(struct Tdo* t) {
@@ -254,29 +306,18 @@ void driveRun(struct Tdo* t) {
 	}
 	if (t->now >= d->sectorAt) {
 		d->sectorAt += sectorTime(t);
-		if (driveHasData(t)) {
-			return;               // (the last one hasn't been taken: the disc comes round again)
-		}
-		if (!d->sectors || !t->disc) {
+		int const size = d->sectorSize + (d->subcode ? 96 : 0);
+		if (!t->disc) {
 			d->sectorAt = TDO_NEVER;
-			return;
+		} else if ((d->head - d->lba + 1) * size <= BUFFER) {
+			d->head++;
+			d->handAt = d->sectors && d->handAt == TDO_NEVER && !driveHasData(t) ? t->now : d->handAt;
+		} else if (!d->sectors) {
+			d->sectorAt = TDO_NEVER;  // (full, and nobody asks: it waits there)
 		}
-		uint8_t raw[2352 + 96];
-		discReadRaw(t->disc, d->lba++, raw);
-		// The size says what is left out: the sync, the header, and a Mode 2 sector's subheader
-		int const from = d->sectorSize > 2340 ? 0 : d->sectorSize > 2336 ? 12 : d->sectorSize == 2048 && raw[15] == 2 ? 24 : 16;
-		memcpy(d->data, raw + from, d->sectorSize);
-		d->dataLength = d->sectorSize;
-		if (d->subcode) {
-			memcpy(d->data + d->sectorSize, raw + 2352, 96);
-			d->dataLength += 96;
-		}
-		d->dataRead = 0;
-		if (!--d->sectors) {
-			d->statusAt = t->now + tdoTicks(t, ANSWER_TIME);
-		}
-		tdoLog(t, "sector %d: %02x %02x %02x %02x %02x %02x %02x %02x", d->lba - 1, d->data[0], d->data[1], d->data[2], d->data[3],
-			d->data[4], d->data[5], d->data[6], d->data[7]);
-		clioDrive(t);
+	}
+	if (t->now >= d->handAt) {
+		d->handAt = TDO_NEVER;
+		handOver(t);
 	}
 }

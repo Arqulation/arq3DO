@@ -267,7 +267,7 @@ bool tdoLoadState(struct Tdo* t, const void* data, size_t size) {
 	}
 	tdoMemorySet(t);
 	// Everything due soon after now, and nothing long before it
-	int64_t* const times[] = { &t->cpu.time, &t->clio.timerAt, &t->video.lineAt, &s->sampleAt, &t->madam.playerAt, &t->madam.expansionAt, &d->statusAt, &d->sectorAt };
+	int64_t* const times[] = { &t->cpu.time, &t->clio.timerAt, &t->video.lineAt, &s->sampleAt, &t->madam.playerAt, &t->madam.expansionAt, &d->statusAt, &d->sectorAt, &d->handAt };
 	if (t->now < 0 || t->now > INT64_MAX / 4) {
 		t->now = 0;
 	}
