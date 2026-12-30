@@ -53,6 +53,13 @@ and isn't planned.
    address and a value. A frame that running ahead throws away isn't made into a picture. Achievements read the DRAM.
    All of it is off by default, and then nothing differs.
 
+10. **A BIOS of its own.** (src/bios, built by tools/mkbios.sh) Discs start without a console's ROM: it sets the hardware up,
+   reads the disc's index, puts the disc's own system in memory and starts it, or says on a plain screen that there is
+   no disc. It is ARM code that the emulated CPU runs like any ROM. A disc of each of the 18 versions of the system
+   starts. A console's ROM is used first when there is one. Not done: music CDs, the second ROM's Japanese characters,
+   the disc's title picture while it loads, and the oldest systems on a PAL console, which repeat the top of their
+   picture below it.
+
 ## Not known yet
 
 Each of these is a guess in the code, marked there, until a test settles it.
