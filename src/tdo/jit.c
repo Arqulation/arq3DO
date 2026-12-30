@@ -148,23 +148,23 @@ static void addPages(struct Jit* jit, struct Block* block) {
 }
 
 // Points jumps into a block that is going away back at their stubs, which look the target up.
-static void unlinkIncoming(struct Block* block) {
+static void unlinkIncoming(struct Jit* jit, struct Block* block) {
 	for (struct Link* link = block->incoming; link; link = link->nextIncoming) {
-		backendPatchJump(link->site, link->stub);
+		jit->backend->patchJump(link->site, link->stub);
 		link->to = NULL;
 	}
 	block->incoming = NULL;
 }
 
 // Also takes a block that is going away off the lists of the blocks it jumps to.
-static void removeOutgoing(struct Block* block) {
+static void removeOutgoing(struct Jit* jit, struct Block* block) {
 	for (int i = 0; i < block->outCount; ++i) {
 		struct Link* link = &block->out[i];
 		if (!link->to) {
 			continue;
 		}
 		// Points the exit back at its stub, so a revived block links afresh.
-		backendPatchJump(link->site, link->stub);
+		jit->backend->patchJump(link->site, link->stub);
 		struct Link** prev = &link->to->incoming;
 		while (*prev && *prev != link) {
 			prev = &(*prev)->nextIncoming;
@@ -204,8 +204,8 @@ static void removeBlock(struct Jit* jit, struct Block* block) {
 	}
 	block->valid = false;
 	countLive(jit, block, false);
-	unlinkIncoming(block);
-	removeOutgoing(block);
+	unlinkIncoming(jit, block);
+	removeOutgoing(jit, block);
 	if (block->twin) {
 		removeBlock(jit, block->twin);
 		block->twin->parent = NULL;
@@ -284,7 +284,7 @@ static void insertRange(struct Block*** list, size_t* count, size_t* cap, struct
 }
 
 static void addRanges(struct Jit* jit, struct Block* block) {
-	if (!block->cold || !backendColdSide(jit, block->entry)) {
+	if (!block->cold || !jit->backend->coldSide(jit, block->entry)) {
 		struct CodeSlot* slot = &jit->slots[(size_t) (block->entry - jit->codeStart) / JIT_SLOT];
 		insertRange(&slot->hot, &slot->hotCount, &slot->hotCap, block, false);
 	}
@@ -599,7 +599,7 @@ static const struct SiteCacheEntry* findSite(struct Jit* jit, uint8_t* ret) {
 		return cached;
 	}
 	struct CodeSlot* slot = &jit->slots[(size_t) (ret - jit->codeStart) / JIT_SLOT];
-	bool const coldSide = slot->coldCount && backendColdSide(jit, ret);
+	bool const coldSide = slot->coldCount && jit->backend->coldSide(jit, ret);
 	struct Block** ranges = coldSide ? slot->cold : slot->hot;
 	size_t lo = 0, hi = coldSide ? slot->coldCount : slot->hotCount;
 	while (hi - lo > 1) {
@@ -646,7 +646,7 @@ void jitFlush(struct Tdo* t) {
 	jit->carefulAtFlush = jit->carefulBytes;
 	jit->coldLeft = 0;
 	jit->codeNext = jit->codeStart;
-	backendReset(jit);
+	jit->backend->reset(jit);
 	++jit->flushes;
 }
 
@@ -941,7 +941,7 @@ static void linkExit(struct Jit* jit, struct Link* link, struct Block* target) {
 	link->to = target;
 	link->nextIncoming = target->incoming;
 	target->incoming = link;
-	backendPatchJump(link->site, link->careful ? target->entries[link->index] : target->entry);
+	jit->backend->patchJump(link->site, link->careful ? target->entries[link->index] : target->entry);
 }
 
 static void idleSpan(struct Jit* jit, const struct Block* block, const struct Inst* last);
@@ -1005,7 +1005,7 @@ static struct Block* compileBlock(struct Tdo* t, uint32_t pc, struct Block* pare
 	}
 	// A full code memory reclaims a slot to make room, but not the one the block this copies is in
 	jit->pinned = parent;
-	bool const compiled = backendCompile(jit, block, insts, count);
+	bool const compiled = jit->backend->compile(jit, block, insts, count);
 	jit->pinned = NULL;
 	if (!compiled) {
 		free(block->sites);
@@ -1577,8 +1577,14 @@ void jitDeinit(struct Tdo* t) {
 	memset(t->ramCode, 0, sizeof(t->ramCode));
 }
 
-// Maps the code memory, writable and executable, and has the backend emit its shared routines
-void jitInit(struct Tdo* t) {
+// The code memory, or NULL
+static uint8_t* mapCode(size_t size, bool executable) {
+	void* const code = mmap(NULL, size, PROT_READ | PROT_WRITE | (executable ? PROT_EXEC : 0), MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	return code == MAP_FAILED ? NULL : code;
+}
+
+// Maps the code memory and has the backend emit its shared routines
+static void jitInit(struct Tdo* t, enum TdoCore core) {
 	readDebugSettings();
 	struct Jit* jit = calloc(1, sizeof(*jit));
 	if (!jit) {
@@ -1590,8 +1596,16 @@ void jitInit(struct Tdo* t) {
 	if (debug.codeMb >= 4 && (size_t) debug.codeMb << 20 < jit->codeSize) {
 		jit->codeSize = (size_t) debug.codeMb << 20;
 	}
-	void* const code = mmap(NULL, jit->codeSize, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-	jit->code = code == MAP_FAILED ? NULL : code;
+	jit->core = core;
+	jit->backend = &jitOpsBackend;
+#ifndef TDO_NO_NATIVE
+	if (core == CORE_RECOMPILER && (jit->code = mapCode(jit->codeSize, true))) {
+		jit->backend = &jitNativeBackend;
+	}
+#endif
+	if (!jit->code) {
+		jit->code = mapCode(jit->codeSize, false);
+	}
 	jit->codeEnd = jit->code + jit->codeSize;
 	jit->markCap = (int) (jit->codeSize >> 20) * MARKS_PER_MIB;
 	jit->marks = calloc((size_t) jit->markCap, sizeof(*jit->marks));
@@ -1600,7 +1614,7 @@ void jitInit(struct Tdo* t) {
 	jit->pages[CODE_RAM] = calloc(jit->pageCount[CODE_RAM], sizeof(struct PageNode*));
 	jit->codeNext = jit->code;
 	jit->fiqReturn = 1;
-	if (!jit->code || !jit->marks || !jit->lookup || !jit->pages[CODE_RAM] || !backendInit(jit)) {
+	if (!jit->code || !jit->marks || !jit->lookup || !jit->pages[CODE_RAM] || !jit->backend->init(jit)) {
 		jitDeinit(t);
 		return;
 	}
@@ -1615,6 +1629,18 @@ void jitInit(struct Tdo* t) {
 	jitFlush(t);
 	jit->flushes = 0;
 #ifdef TDO_DSP_JIT
-	dspJitInit(t);
+	if (core == CORE_RECOMPILER) {
+		dspJitInit(t);
+	}
 #endif
+}
+
+void jitSetCore(struct Tdo* t, enum TdoCore core) {
+	if ((t->jit ? t->jit->core : CORE_INTERPRETER) == core) {
+		return;
+	}
+	jitDeinit(t);
+	if (core != CORE_INTERPRETER) {
+		jitInit(t, core);
+	}
 }

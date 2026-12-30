@@ -29,7 +29,7 @@ _Static_assert(sizeof(struct LookupEntry) == 12 && offsetof(struct LookupEntry, 
 static void flushCode(void* start, void* end) { __builtin___clear_cache((char*) start, (char*) end); }
 
 // Points the branch at site somewhere else. This is how blocks are linked and unlinked.
-void backendPatchJump(uint8_t* site, const void* target) {
+static void backendPatchJump(uint8_t* site, const void* target) {
 	patchBranch(site, target);
 	flushCode(site, site + 4);
 }
@@ -217,7 +217,7 @@ static uint8_t* emitAccess(struct Emitter* e, enum MemKind kind, uint8_t** cover
 	return outside;
 }
 
-bool backendInit(struct Jit* jit) {
+static bool backendInit(struct Jit* jit) {
 	struct Emitter e = { .start = jit->codeNext, .p = jit->codeNext, .end = jit->codeEnd };
 	jit->spillRoutine = e.p;
 	emitSpill(&e);
@@ -1110,3 +1110,11 @@ static bool compileInStretch(struct Jit* jit, struct Block* block, struct Inst* 
 	jit->coldNext = e->p;
 	return true;
 }
+
+const struct JitBackend jitNativeBackend = {
+	.init = backendInit,
+	.compile = backendCompile,
+	.patchJump = backendPatchJump,
+	.reset = backendReset,
+	.coldSide = backendColdSide,
+};

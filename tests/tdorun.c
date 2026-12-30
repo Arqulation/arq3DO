@@ -15,6 +15,7 @@
 //               the gun points there (0 to 65535), the stick is held there (0 to 1023). Its buttons are the upper 16 bits of -b's
 //   -F          the pad is the first in the chain, and those come after it
 //   -J          with the recompiler
+//   -B          with the block interpreter
 //   -E          a European console (PAL), whatever the ROM is
 //   -2          draws a picture of twice the size as well
 //   -H          a hash of everything a state has, after each field
@@ -103,10 +104,10 @@ int main(int argc, char** argv) {
 	const char *disc = NULL, *kanji = NULL, *shot = NULL, *dump = NULL, *sound = NULL, *nvram = NULL, *second = NULL;
 	int secondAt = -1;
 	int fields = 600, every = 0, option;
-	bool replay = false, speed = false, recompiler = false, states = false, twice = false, european = false;
+	bool replay = false, speed = false, recompiler = false, blocks = false, states = false, twice = false, european = false;
 	int sample = 0;
 
-	while ((option = getopt(argc, argv, "2d:k:n:s:e:m:b:ltSp:a:N:D:JHFEP:C:R:K:V:")) != -1) {
+	while ((option = getopt(argc, argv, "2d:k:n:s:e:m:b:ltSp:a:N:D:JBHFEP:C:R:K:V:")) != -1) {
 		switch (option) {
 		case 'd': disc = optarg; break;
 		case 'k': kanji = optarg; break;
@@ -131,6 +132,7 @@ int main(int argc, char** argv) {
 		case 't': replay = true; break;
 		case 'S': speed = true; break;
 		case 'J': recompiler = true; break;
+		case 'B': blocks = true; break;
 		case '2': twice = true; break;
 		case 'C':                                                 // the clock, in percent, and from which field on
 			speedClock = atoi(optarg);
@@ -178,9 +180,7 @@ int main(int argc, char** argv) {
 	}
 	t.padCount = deviceCount + 1;
 	sharpSet(&t, twice);
-	if (recompiler) {
-		jitInit(&t);
-	}
+	jitSetCore(&t, recompiler ? CORE_RECOMPILER : blocks ? CORE_BLOCKS : CORE_INTERPRETER);
 	tdoPower(&t);
 	FILE* const kept = nvram ? fopen(nvram, "rb") : NULL;
 	if (kept) {

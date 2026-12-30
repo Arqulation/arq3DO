@@ -43,8 +43,8 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "system", { { "Off", NULL }, { "On", NULL }, { NULL, NULL } }, "Off" },
 #ifdef TDO_JIT
 	{ "arq_3do_cpu_core", "CPU Emulation", NULL,
-		"Recompiler: fastest. Interpreter: runs the game one instruction at a time, with the same timing and results and no generated code; slower, for systems that don't allow generated code.",
-		NULL, "system", { { "recompiler", "Recompiler" }, { "interpreter", "Interpreter" }, { NULL, NULL } }, "recompiler" },
+		"Recompiler: fastest. Block Interpreter: slower, without generated code, as on systems that don't allow it. Interpreter: one instruction at a time; slowest. All give the same timing and results.",
+		NULL, "system", { { "recompiler", "Recompiler" }, { "blocks", "Block Interpreter" }, { "interpreter", "Interpreter" }, { NULL, NULL } }, "recompiler" },
 #endif
 	{ "arq_3do_cpu_clock", "CPU Clock", NULL,
 		"The speed of the CPU and of the cel engine, which draws, against the real console's. Above 100% makes games with a low frame rate smoother, but takes a faster device, and some games run too fast or break. A game that stops while it starts may take the change later on. Below 100% slows them down.",
@@ -101,12 +101,7 @@ static void readOptions(void) {
 	optionsRefresh(environ_cb);
 	controlsOptions(environ_cb);
 	const char* const cpu = optionValue(environ_cb, "arq_3do_cpu_core");
-	bool const recompiler = !cpu || strcmp(cpu, "interpreter");
-	if (recompiler && !tdo.jit) {
-		jitInit(&tdo);
-	} else if (!recompiler) {
-		jitDeinit(&tdo);
-	}
+	jitSetCore(&tdo, !cpu ? CORE_RECOMPILER : !strcmp(cpu, "interpreter") ? CORE_INTERPRETER : !strcmp(cpu, "blocks") ? CORE_BLOCKS : CORE_RECOMPILER);
 	sharpSet(&tdo, optionIs(environ_cb, "arq_3do_resolution", "2x"));
 	int const clock = number("arq_3do_cpu_clock", 100) / 25;
 	tdo.faster = clock < 1 ? 0 : (clock > 16 ? 16 : clock) - 4;

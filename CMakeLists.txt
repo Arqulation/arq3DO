@@ -30,7 +30,7 @@ endif()
 add_subdirectory(arqulators)
 
 add_library(arq_3do STATIC src/tdo/tdo.c src/tdo/cpu.c src/tdo/clio.c src/tdo/madam.c src/tdo/cel.c src/tdo/dsp.c src/tdo/video.c src/tdo/drive.c src/tdo/roms.c src/tdo/cheats.c)
-# The recompiler, where it has a backend
+# The recompiler, where it has a backend, and the block interpreter
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
 	target_sources(arq_3do PRIVATE src/tdo/jit.c src/tdo/a64/backend.c src/tdo/dsp-jit.c src/tdo/a64/dsp-backend.c)
 	target_compile_definitions(arq_3do PUBLIC TDO_JIT TDO_DSP_JIT)
@@ -40,8 +40,18 @@ elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" AND CMAKE_SIZEOF_
 elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm" AND CMAKE_SIZEOF_VOID_P EQUAL 4 AND NOT WIN32)
 	target_sources(arq_3do PRIVATE src/tdo/jit.c src/tdo/a32/backend.c src/tdo/dsp-jit.c src/tdo/a32/dsp-backend.c)
 	target_compile_definitions(arq_3do PUBLIC TDO_JIT TDO_DSP_JIT)
+elseif(NOT WIN32)
+	target_sources(arq_3do PRIVATE src/tdo/jit.c)
+	target_compile_definitions(arq_3do PUBLIC TDO_JIT TDO_NO_NATIVE)
 else()
 	target_sources(arq_3do PRIVATE src/tdo/nojit.c)
+endif()
+if(NOT WIN32)
+	target_sources(arq_3do PRIVATE src/tdo/ops/backend.c)
+	if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+		# Each operation keeps a jump of its own to the next, which the CPU's branch predictor tells apart
+		set_source_files_properties(src/tdo/ops/backend.c PROPERTIES COMPILE_OPTIONS "-fno-gcse;-fno-crossjumping")
+	endif()
 endif()
 target_include_directories(arq_3do PUBLIC src)
 target_link_libraries(arq_3do PUBLIC arqulators-emit arqulators-arm arqulators-disc arqulators-common ZLIB::ZLIB m)

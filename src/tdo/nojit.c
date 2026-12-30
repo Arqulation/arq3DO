@@ -7,7 +7,7 @@
 #include "jit.h"
 
 bool jitAvailable(void) { return false; }
-void jitInit(struct Tdo* t) { (void) t; }
+void jitSetCore(struct Tdo* t, enum TdoCore core) { (void) t; (void) core; }
 void jitDeinit(struct Tdo* t) { (void) t; }
 void jitRunLoop(struct Tdo* t) { (void) t; }
 void jitFlush(struct Tdo* t) { (void) t; }

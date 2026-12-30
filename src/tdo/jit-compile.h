@@ -201,7 +201,7 @@ static bool knownOperand(const struct Operand* op, uint16_t known, const uint32_
 }
 
 // Whether a word is moved to or from the stack: such an access is done inline
-static bool stackAccess(const struct Inst* in) { return in->rn == 13 && in->size == 4 && in->rd != 15; }
+static __attribute__((unused)) bool stackAccess(const struct Inst* in) { return in->rn == 13 && in->size == 4 && in->rd != 15; }
 
 static enum MemKind memKind(const struct Inst* in) {
 	return in->load ? in->size == 4 ? MEM_LOAD32 : MEM_LOAD8 : in->size == 4 ? MEM_STORE32 : MEM_STORE8;

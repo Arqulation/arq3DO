@@ -191,8 +191,12 @@ enum {
 	IDLE_SPAN_BYTES = 1024,
 };
 
+struct JitBackend;
+
 struct Jit {
 	struct Tdo* t;
+	const struct JitBackend* backend;
+	enum TdoCore core;            // what was asked for
 	// Loops compiled code may go round: from a block ending in a branch back to an earlier one (the head) through that
 	// branch, with how many times something was due in one of their blocks
 	struct { uint32_t head, end, hits, frame; } idleSpans[IDLE_SPANS];
@@ -302,12 +306,19 @@ static inline bool storesMovedBase(const struct Inst* in) {
 	return !in->load && in->writeback && (in->list & (1 << in->rn)) && (in->list & ((1 << in->rn) - 1));
 }
 
-// Backend
-bool backendInit(struct Jit*);
-bool backendCompile(struct Jit*, struct Block*, struct Inst* insts, int count);
-void backendPatchJump(uint8_t* site, const void* target);
-void backendReset(struct Jit*);
-bool backendColdSide(const struct Jit*, const uint8_t* p);
+// What makes blocks into something the host can run: its own code (a64/, a32/ or x64/), or operations that a function
+// in C runs (ops/), which any host has
+struct JitBackend {
+	bool (*init)(struct Jit*);
+	bool (*compile)(struct Jit*, struct Block*, struct Inst* insts, int count);
+	void (*patchJump)(uint8_t* site, const void* target);
+	void (*reset)(struct Jit*);
+	bool (*coldSide)(const struct Jit*, const uint8_t* p);
+};
+#ifndef TDO_NO_NATIVE
+extern const struct JitBackend jitNativeBackend;
+#endif
+extern const struct JitBackend jitOpsBackend;
 
 // cpu.c
 void cpuDecode(struct Inst* in, uint32_t address, uint32_t opcode);
