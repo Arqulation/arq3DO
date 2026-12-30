@@ -58,8 +58,9 @@ and isn't planned.
    no disc. It is ARM code that the emulated CPU runs like any ROM. A disc of each of the 18 versions of the system
    starts. A console's ROM is used first when there is one. While the disc loads it plays an intro (intro.c: the cel
    engine draws it, and the sound DSP works its voices out by itself), then it shows the disc's title picture until the
-   system takes the screen. Fast Boot leaves the intro out, and so does a disc change. Not done: music CDs, the second
-   ROM's Japanese characters, and the oldest systems on a PAL console, which repeat the top of their picture below it.
+   system takes the screen. Fast Boot leaves the intro out, and so does a disc change. The oldest
+   systems, which know nothing of PAL, have their display list corrected for it. Not done: music CDs and the second
+   ROM's Japanese characters.
 
 ## Not known yet
 

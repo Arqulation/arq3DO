@@ -186,8 +186,13 @@ start_disc:
 	ldrhi r0, =PAL
 	movhi r1, #SERVICES
 	strhi r0, [r1, #television - services]
-
-	bl intro_wait
+	bls 1f
+	ldr r0, =registers             @ (only the old ones start at 0x10000)
+	ldr r0, [r0, #36]
+	cmp r0, #0x10000
+	ldreq r0, =VRAM_END - 0x4000
+	streq r0, [r1, #below - services]
+1:	bl intro_wait
 	mov r0, #BUFFER
 	ldr r1, =OWN
 	bl clear
@@ -373,8 +378,38 @@ services:
 	b 4f
 1:	mov r0, #0
 	mov pc, lr
-2:	mov r0, #1
+2:	ldr r2, below
+	cmp r2, #0
+	beq 7f
+	@ The oldest systems know nothing of PAL: their display list has two dark lines above the picture, and below it shows
+	@ what comes after it in memory. The others' have 27 there. By the time one asks about its next part, it has made
+	@ its list, once and for all, near the end of the VRAM: entries of no picture, with twice the same address. The last
+	@ is for no lines at all, and leads back to the first, whose one bright line would show at the bottom
+	ldr r12, two_lines
+5:	ldr r3, [r2], #4
+	mov r1, #0
+	cmp r3, r12
+	moveq r1, #27 - 2
+	cmp r3, #0x400
+	moveq r1, #31
+	cmp r1, #0
+	beq 6f
+	add r1, r1, r3
+	ldr r0, [r2]
+	ldr r3, [r2, #4]
+	cmp r0, r3
+	bne 6f
+	mov r0, r0, lsr #20
+	cmp r0, #SCREEN >> 20
+	streq r1, [r2, #-4]
+6:	cmp r2, #VRAM_END
+	blo 5b
+7:	mov r0, #1
 	mov pc, lr
+below:
+	.word 0                        @ where to look for it, or 0
+two_lines:
+	.word 0x4402
 3:	sub r0, r0, #0x10000
 	cmp r0, #2
 	beq 4f
