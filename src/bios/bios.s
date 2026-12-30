@@ -43,6 +43,8 @@
 
 	.equ INFO, 0x7560              @ what the system is told about the volume
 
+	.equ SYSTEM_STACK, 0xDEC8
+
 	.equ PAPER, 0x0866             @ colours: five bits each of red, green and blue
 	.equ INK, 0x7FFF
 	.equ PALE, 0x4E73
@@ -94,7 +96,7 @@ leave:
 	mov r9, #0
 	mov r10, #0
 	mov r12, #0
-	mov r13, #0
+	ldr r13, =SYSTEM_STACK         @ (the system's first calls need one)
 	ldr r12, =0x600000D3
 	msr cpsr_cxsf, r12
 	mov r12, #0
