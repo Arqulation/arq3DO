@@ -177,6 +177,10 @@ int main(int argc, char** argv) {
 	printf("ROM: %s\n", which >= 0 ? tdoRoms[which].name : strncmp(argv[optind], "own", 3) ? "not one of the known ones" : "arq3DO's own");
 	t.pal = european || (which >= 0 && tdoRoms[which].pal);
 	t.hasKanji = kanji;
+	if (!kanji && !strncmp(argv[optind], "own", 3)) {
+		tdoOwnKanji(t.kanji);
+		t.hasKanji = true;
+	}
 	if (disc && !(t.disc = discOpen(disc))) {
 		fprintf(stderr, "%s: not a disc\n", disc);
 		return 2;

@@ -62,8 +62,9 @@ and isn't planned.
    starts. A console's ROM is used first when there is one. While the disc loads it plays an intro (intro.c: the cel
    engine draws it, and the sound DSP works its voices out by itself), then it shows the disc's title picture until the
    system takes the screen. Fast Boot leaves the intro out, and so does a disc change. The oldest
-   systems, which know nothing of PAL, have their display list corrected for it. Not done: music CDs and the second
-   ROM's Japanese characters.
+   systems, which know nothing of PAL, have their display list corrected for it. The second
+   ROM's Japanese characters are Noto Sans CJK's, in a volume laid out as the discs' systems expect it (src/bios/kanji);
+   some games start with nothing but a black screen without them. Not done: music CDs.
 
 ## Not known yet
 

@@ -414,5 +414,6 @@ enum TdoCabinet { TDO_CONSOLE, TDO_CABINET_GUNS, TDO_CABINET_BALLS };
 enum TdoCabinet tdoCabinet(struct Disc* disc);
 void tdoSetRom(uint32_t* rom, const uint8_t* data, size_t size);
 void tdoOwnRom(uint32_t* rom, bool intro);    // arq3DO's own, which starts discs without a console's
+void tdoOwnKanji(uint32_t* rom);              // and its second one, with the Japanese characters
 
 #endif

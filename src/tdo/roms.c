@@ -63,6 +63,26 @@ void tdoOwnRom(uint32_t* rom, bool intro) {
 	rom[SETTINGS / 4] |= intro ? 0 : NO_INTRO;
 }
 
+// The characters, beside it (src/bios/kanji): kept with 2 bits a pixel behind the volume's start, the ROM has 4
+void tdoOwnKanji(uint32_t* rom) {
+	static const uint8_t packed[] = {
+#include "../bios/kanji/kanji.inc"
+	};
+	enum { START = 10372 };                    // (make.py)
+	static uint8_t data[TDO_ROM_SIZE];
+	uLongf size = sizeof(data);
+	if (uncompress(data, &size, packed, sizeof(packed)) != Z_OK) {
+		size = START;
+	}
+	// (from the end, as the pixels grow in place)
+	for (size_t i = size; i-- > START;) {
+		uint8_t const p = data[i];
+		data[START + (i - START) * 2 + 1] = ((p >> 2 & 3) << 4 | (p & 3)) * 5;
+		data[START + (i - START) * 2] = ((p >> 6) << 4 | (p >> 4 & 3)) * 5;
+	}
+	tdoSetRom(rom, data, START + (size - START) * 2);
+}
+
 // The arcade games' discs carry nothing that says so: they are known by the numbers in their labels
 enum TdoCabinet tdoCabinet(struct Disc* disc) {
 	static const struct { uint32_t number; enum TdoCabinet cabinet; } arcade[] = {

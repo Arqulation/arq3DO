@@ -404,8 +404,13 @@ bool retro_load_game(const struct retro_game_info* game) {
 	if (logger) {
 		logger(RETRO_LOG_INFO, "arq3DO: %s\n", rom < 0 ? "no console's ROM in the system folder: arq3DO's own BIOS" : tdoRoms[rom].name);
 	}
-	if (rom >= 0 && tdoRoms[rom].kanji && !tdo.hasKanji) {
-		arqLoadError(environ_cb, logger, "arq3DO", "without the characters' ROM (panafz1j-kanji.bin), Japanese text is missing");
+	if (!tdo.hasKanji) {
+		tdo.hasKanji = ownBios || tdoRoms[rom].kanji;
+		if (tdo.hasKanji) {
+			tdoOwnKanji(tdo.kanji);
+		} else {
+			memset(tdo.kanji, 0xFF, sizeof(tdo.kanji));    // (a game before this one may have had it)
+		}
 	}
 	tdo.pal = rom < 0 ? usualRom(wanted)->pal : tdoRoms[rom].pal;
 	tdoPower(&tdo);
