@@ -4,15 +4,13 @@
 
 @ The disc: its label, its index, and the system it brings
 
-	@ Entries of the index: 32 bytes each, 0x0F first, then the kind
+	@ Entries of the index: 32 bytes each, 0x0F first, then the kind. (Kind 0x14 is the disc's title picture)
 	.equ KIND_SYSTEM, 0x07
 	.equ KIND_START, 0x0D          @ the disc's own start-up code: this ROM does its work, but its version counts
 	.equ KIND_MISC, 0x10
-	.equ KIND_SECOND, 0x14         @ a second file for the system
 	@ Where the system expects things
 	.equ MISC_OLD, 0x1E000
 	.equ MISC_NEW, 0xE000
-	.equ SECOND, 0x38000
 	.equ VOLUMES, 0x9BC0           @ newer ones get the information block by way of this
 	.equ SERVICES, 0x200
 	.equ FOLDER_FLAG, 7
@@ -140,20 +138,6 @@ start_disc:
 	ldr r2, [r2, #12]
 	bl copy
 
-	@ The second one of a newer system
-	ldr r4, =index_second
-	ldr r0, [r4, #12]
-	cmp r0, #0
-	beq 1f
-	bl load_buffer
-	cmp r0, #0
-	bne unreadable
-	ldr r0, =BUFFER
-	ldr r1, =index_second
-	ldr r1, [r1, #12]
-	ldr r2, =SECOND
-	bl copy
-1:
 	@ The volume's label, the vectors and the services
 	ldr r0, =LABEL
 	mov r1, #0x84
@@ -306,7 +290,6 @@ index:
 index_system:	.word KIND_SYSTEM, 0, 0, 0
 index_start:	.word KIND_START, 0, 0, 0
 index_misc:	.word KIND_MISC, 0, 0, 0
-index_second:	.word KIND_SECOND, 0, 0, 0
 		.word 0
 
 @ r0-r8 as the system finds them, and where it starts
