@@ -1451,8 +1451,9 @@ bool jitStepOnly(const struct Inst* in) {
 	case I_STUB:
 		return true;
 	case I_ALU:
-		// A write to r15 that restores the CPSR, or a compare into r15
-		return in->rd == 15 && in->setFlags;
+		// A write to r15 that restores the CPSR, or a compare into r15; and one with a condition that costs the next fetch
+		// time and sets the flags: when a block ends there, whether it ran is told from the flags
+		return in->setFlags && (in->rd == 15 || (in->cond != COND_AL && !in->op2.isImm && in->op2.byReg));
 	case I_MUL:
 		return in->rd == 15 || (in->accumulate && in->rn == 15) || (in->setFlags && in->cond != COND_AL);
 	case I_MEM:
