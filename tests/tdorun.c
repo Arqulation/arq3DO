@@ -19,6 +19,7 @@
 //   -E          a European console (PAL), whatever the ROM is
 //   -2          draws a picture of twice the size as well
 //   -H          a hash of everything a state has, after each field
+//   -A FIELDS   run-ahead: after each field a state is taken, so many fields run ahead of it, and it is loaded again
 //   -t          hashes the memory too at the end, and checks that a state halfway replays the same
 
 #include "tdo/tdo.h"
@@ -105,9 +106,10 @@ int main(int argc, char** argv) {
 	int secondAt = -1;
 	int fields = 600, every = 0, option;
 	bool replay = false, speed = false, recompiler = false, blocks = false, states = false, twice = false, european = false;
+	int ahead = 0;
 	int sample = 0;
 
-	while ((option = getopt(argc, argv, "2d:k:n:s:e:m:b:ltSp:a:N:D:JBHFEP:C:R:K:V:")) != -1) {
+	while ((option = getopt(argc, argv, "2d:k:n:s:e:m:b:ltA:Sp:a:N:D:JBHFEP:C:R:K:V:")) != -1) {
 		switch (option) {
 		case 'd': disc = optarg; break;
 		case 'k': kanji = optarg; break;
@@ -130,6 +132,7 @@ int main(int argc, char** argv) {
 			second = strchr(optarg, ',');
 			break;
 		case 't': replay = true; break;
+		case 'A': ahead = atoi(optarg); break;
 		case 'S': speed = true; break;
 		case 'J': recompiler = true; break;
 		case 'B': blocks = true; break;
@@ -252,6 +255,14 @@ int main(int argc, char** argv) {
 					printf("speed %5d: %.0f%%\n", i - 299, 300 / 59.94 * CLOCKS_PER_SEC / (double) (now - part) * 100);
 					part = now;
 				}
+			}
+			if (ahead) {
+				tdoSaveState(&t, whole);
+				for (int k = 0; k < ahead; k++) {
+					tdoRunField(&t);
+				}
+				tdoLoadState(&t, whole, tdoStateSize());
+				sharpForget(&t, 0, TDO_RAM_SIZE);
 			}
 			if (sample && !pass && i % sample == 0) {
 				printf("at %d: pc %08x lr %08x cpsr %08x\n", i, t.cpu.r[15] - 4, t.cpu.r[14], t.cpu.cpsr);
