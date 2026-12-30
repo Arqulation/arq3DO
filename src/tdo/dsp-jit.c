@@ -20,20 +20,34 @@
 #endif
 enum { CODE_SIZE = 256 << 10, WARM = DSP_JIT_WARM, MOVES = 32 };
 
-void dspJitInit(struct Tdo* t) {
+static void* map(bool executable) {
+	void* const code = mmap(NULL, CODE_SIZE, PROT_READ | PROT_WRITE | (executable ? PROT_EXEC : 0), MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	return code == MAP_FAILED ? NULL : code;
+}
+
+void dspJitInit(struct Tdo* t, bool native) {
 	struct DspJit* const jit = calloc(1, sizeof(*jit));
 	if (!jit) {
 		return;
 	}
-	void* const code = mmap(NULL, CODE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-	if (code == MAP_FAILED) {
+	jit->t = t;
+	jit->backend = &dspOpsBackend;
+	void* code = NULL;
+#ifndef TDO_NO_NATIVE
+	if (native && (code = map(true))) {
+		jit->backend = &dspNativeBackend;
+	}
+#else
+	(void) native;
+#endif
+	if (!code && !(code = map(false))) {
 		free(jit);
 		return;
 	}
 	jit->code = code;
 	jit->size = CODE_SIZE;
 	jit->e = (struct Emitter) { jit->code, jit->code, jit->code + CODE_SIZE };
-	backendDspInit(jit);
+	jit->backend->init(jit);
 	jit->first = jit->e.p;
 	t->dspJit = jit;
 }
@@ -48,6 +62,7 @@ void dspJitDeinit(struct Tdo* t) {
 
 void dspJitFlush(struct Tdo* t) {
 	if (t->dspJit) {
+		t->dspJit->numbers = 0;
 		memset(t->dspJit->places, 0, sizeof(t->dspJit->places));
 		t->dspJit->e.p = t->dspJit->first;
 	}
@@ -164,7 +179,7 @@ int dspJitRun(struct Tdo* t, int left) {
 			at->refused = true;
 			return 0;
 		}
-		const void* const code = backendDspCompile(jit, &p);
+		const void* const code = jit->backend->compile(jit, &p);
 		if (!code) {
 			dspJitFlush(t);
 			return 0;
@@ -172,11 +187,10 @@ int dspJitRun(struct Tdo* t, int left) {
 		*b = (struct DspBlock) { .base = base, .code = code, .words = (uint16_t) p.words };
 		at->count += b == end && at->count < DSP_WAYS;
 	}
-	int const words = b->words;
-	if (words > left) {
+	if (b->words > left) {
 		return 0;
 	}
-	jit->enter(t, b->code);
+	int const words = jit->backend->enter(t, b, left);
 	d->clock -= words;
 	return words;
 }

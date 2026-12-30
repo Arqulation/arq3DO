@@ -236,6 +236,7 @@ struct Tdo {
 	} host;
 	uint8_t ramCode[TDO_RAM_SIZE / 4 + 16];
 	struct TdoDspOp dspOps[0x200];  // by address; kind 0: not worked out
+	uint16_t dspPool[0x400];      // numbers in it, for its block interpreter
 	bool dspChanged;              // the DSP's program has, since those were worked out
 	// How it differs from the real one, by the player's wish; all 0: not at all
 	int faster;                   // the CPU's and the cel engine's clock, in quarters more (or less) than theirs

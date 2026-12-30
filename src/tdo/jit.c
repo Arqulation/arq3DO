@@ -1631,9 +1631,7 @@ static void jitInit(struct Tdo* t, enum TdoCore core) {
 	jitFlush(t);
 	jit->flushes = 0;
 #ifdef TDO_DSP_JIT
-	if (core == CORE_RECOMPILER) {
-		dspJitInit(t);
-	}
+	dspJitInit(t, jit->backend != &jitOpsBackend);
 #endif
 }
 

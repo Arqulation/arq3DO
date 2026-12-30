@@ -237,7 +237,7 @@ static void condition(struct Emitter* e, uint32_t op) {
 	}
 }
 
-const void* backendDspCompile(struct DspJit* jit, const struct DspPlan* p) {
+static const void* backendDspCompile(struct DspJit* jit, const struct DspPlan* p) {
 	struct Emitter* const e = &jit->e;
 	uint8_t* const start = e->p;
 	const uint16_t* base = NULL;
@@ -297,7 +297,7 @@ const void* backendDspCompile(struct DspJit* jit, const struct DspPlan* p) {
 	return start;
 }
 
-void backendDspInit(struct DspJit* jit) {
+static void backendDspInit(struct DspJit* jit) {
 	struct Emitter* const e = &jit->e;
 	static int const kept[] = { RBX, RBP, R12, R13, R14, R15 };
 	int const count = sizeof(kept) / sizeof(*kept);
@@ -320,3 +320,11 @@ void backendDspInit(struct DspJit* jit) {
 	xMovzx(e, R_CARRY, 1, M(R_DSP, AT(carry)));
 	xJmpR(e, RSI);
 }
+
+static int enter(struct Tdo* t, const struct DspBlock* block, int left) {
+	(void) left;
+	t->dspJit->enter(t, block->code);
+	return block->words;
+}
+
+const struct DspBackend dspNativeBackend = { backendDspInit, backendDspCompile, enter };
