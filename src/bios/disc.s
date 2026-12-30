@@ -13,7 +13,9 @@
 	.equ MISC_NEW, 0xE000
 	.equ VOLUMES, 0x9BC0           @ newer ones get the information block by way of this
 	.equ SERVICES, 0x200
-	.equ FOLDER_FLAG, 7
+	@ What the service at +0xC says of the television
+	.equ NTSC, 0x10101
+	.equ PAL, 0x20203
 
 start_disc:
 	mov r0, #0
@@ -155,6 +157,12 @@ start_disc:
 	mov r1, #services_end - services
 	mov r2, #SERVICES
 	bl copy
+	ldr r0, =lines
+	ldr r0, [r0]
+	cmp r0, #280
+	ldrhi r0, =PAL
+	movhi r1, #SERVICES
+	strhi r0, [r1, #television - services]
 
 	mov r0, #BUFFER
 	ldr r1, =OWN
@@ -318,14 +326,24 @@ services:
 	b 1f
 	b 2f                           @ is what is at r0 (r1 bytes) signed? 1: yes
 	b 1f
-	b 3f                           @ is there such hardware? -2: no
-	b 3f
+	b 3f                           @ what is the hardware numbered r0? Below 0: there is none
+	b 4f
 1:	mov r0, #0
 	mov pc, lr
 2:	mov r0, #1
 	mov pc, lr
-3:	mvn r0, #1
+3:	sub r0, r0, #0x10000
+	cmp r0, #2
+	beq 4f
+	sub r0, r0, #0x10000
+	cmp r0, #4                     @ 0x20004: the television
+	ldreq r0, television
+	mvnne r0, #0
 	mov pc, lr
+4:	mvn r0, #1
+	mov pc, lr
+television:
+	.word NTSC
 services_end:
 
 no_misc:
