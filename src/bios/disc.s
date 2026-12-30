@@ -133,6 +133,10 @@ start_disc:
 	bne unreadable
 	ldr r0, =BUFFER
 	ldr r1, [r0, #12]
+	ldr r2, [r0, #8]
+	cmp r2, #0x10000               @ (on some discs the file is another whole system: then the helper is one
+	ldreq r0, =no_misc - 16        @ that does nothing)
+	moveq r1, #no_misc_end - no_misc
 	add r0, r0, #16
 	ldr r2, =registers
 	ldr r2, [r2, #12]
@@ -323,3 +327,8 @@ services:
 3:	mvn r0, #1
 	mov pc, lr
 services_end:
+
+no_misc:
+	mov pc, lr
+	.space 0x7C
+no_misc_end:
