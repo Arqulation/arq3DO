@@ -38,7 +38,7 @@ and isn't planned.
 
 7. **The app of its own.** It builds for 64-bit ARM and x86-64, runs home and arcade discs at the right speed and writes
    the battery's memory to its save file. Its menus are right, with and without
-   a game, without a screen and full screen on a handheld's own. The nightly workflow, started by hand, makes the core and
+   a game, without a screen and full screen on a handheld's own. The nightly workflow makes the core and
    AppImages for both and an APK for 64-bit Android. It runs on 32-bit ARM too, at three quarters of the speed, but isn't
    packaged for it. Not looked at yet: the APK on Android.
 
