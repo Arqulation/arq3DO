@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 # make.py: writes data.h: the intro's letters (ARQ3DO and "Open BIOS", 4 bits a pixel, 16 greys), those of the
-# messages' headings, the sound DSP's program and the notes. Needs Pillow and the arqulators submodule's Chakra Petch Bold.
+# messages' headings, the sound DSP's program and the notes; and player.h, the DSP's program for music CDs. Needs
+# Pillow and the arqulators submodule's Chakra Petch Bold.
 import math, os
 from PIL import Image, ImageDraw, ImageFont
 
@@ -251,5 +252,16 @@ swing = 22
 lines += ['', '#define SHAPE_SWING %d' % swing]
 lines += table('int32_t', 'shapeTurn', [f(math.radians(swing * j / 128)) for j in range(129) for f in
                (lambda a: round(16384 * math.cos(a)), lambda a: round(16384 * math.sin(a)))], '%d', 16)
+# --- The sound DSP's program for a music CD (player.c): a channel's samples, left and right in turn, as loud as the
+# ARM says. How many there are is asked first: that is what fills an empty channel
+code.clear()
+op(ADD, ONE, TWO, at(0xD0), number(0), at(T))
+for to in (OUT_LEFT, OUT_RIGHT):
+    op(0, PRODUCT, ACC, at(IN), at(0), at(to), times=2)
+code.append(0x8380)
+code += [0x8380] * (len(code) & 1)
+player = ['// Made by intro/make.py: not to be changed by hand'] + table('uint32_t', 'playerCode',
+    [code[i] << 16 | code[i + 1] for i in range(0, len(code), 2)], '0x%08x', 10)
+open(os.path.join(here, 'player.h'), 'w').write('\n'.join(player) + '\n')
 open(os.path.join(here, 'data.h'), 'w').write('\n'.join(lines) + '\n')
 print('letters %dx%d, size %d, split %d; heading %s: %d words, %d high' % (w, h, size, split, head_letters, head_at[-1], head_h))

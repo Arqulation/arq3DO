@@ -410,11 +410,8 @@ int32_t introTick(void) {
 	return intro.frame < FRAMES || (intro.shows && intro.fade < TITLE_FADE);
 }
 
-// Leaves the hardware as it was
-void introEnd(void) {
-	if (!intro.plays) {
-		return;
-	}
+// The sound DSP stopped and emptied, and its channels
+void soundOff(void) {
 	CLIO(DSP_RUN) = 0;
 	CLIO(DMA_OFF) = 0xF000F;
 	CLIO(FIFO_FLUSH) = 0xF000F;
@@ -432,6 +429,14 @@ void introEnd(void) {
 			}
 		}
 	}
+}
+
+// Leaves the hardware as it was
+void introEnd(void) {
+	if (!intro.plays) {
+		return;
+	}
+	soundOff();
 	MADAM(CEL_CONTROL) = 0;
 	for (uint32_t r = CEL_PITCH; r <= CEL_TO; r += 4) {
 		MADAM(r) = 0;

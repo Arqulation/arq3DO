@@ -15,14 +15,16 @@ trap 'rm -rf "$T"' EXIT
 for f in bios font; do
 	"${P}as" -EB -march=armv3 -I . $DEFS "$f.s" -o "$T/$f.o"
 done
-"${CLANG:-clang}" --target=armeb-none-eabi -march=armv4 -marm -mfloat-abi=soft -Os -std=c11 -Wall -Wextra -Wno-shift-op-parentheses \
-	-ffreestanding -fno-builtin -fno-pic -fno-unwind-tables -fno-asynchronous-unwind-tables -c intro.c -o "$T/intro.o"
-# The compiler knows nothing older than ARMv4, but the ARM60 is an ARMv3
-if "${P}objdump" -d "$T/intro.o" | grep -E '\s(ldrs?h|strh|ldrsb|[us]m(ul|la)l|bx|blx|mrs|clz)'; then
-	echo "intro.c: not for an ARMv3" >&2
-	exit 1
-fi
-"${P}ld" -EB -T bios.ld "$T/bios.o" "$T/font.o" "$T/intro.o" -o "$T/bios.elf"
+for f in intro player; do
+	"${CLANG:-clang}" --target=armeb-none-eabi -march=armv4 -marm -mfloat-abi=soft -Os -std=c11 -Wall -Wextra -Wno-shift-op-parentheses \
+		-ffreestanding -fno-builtin -fno-pic -fno-unwind-tables -fno-asynchronous-unwind-tables -c "$f.c" -o "$T/$f.o"
+	# The compiler knows nothing older than ARMv4, but the ARM60 is an ARMv3
+	if "${P}objdump" -d "$T/$f.o" | grep -E '\s(ldrs?h|strh|ldrsb|[us]m(ul|la)l|bx|blx|mrs|clz)'; then
+		echo "$f.c: not for an ARMv3" >&2
+		exit 1
+	fi
+done
+"${P}ld" -EB -T bios.ld "$T/bios.o" "$T/font.o" "$T/intro.o" "$T/player.o" -o "$T/bios.elf"
 "${P}objcopy" -O binary "$T/bios.elf" "$T/bios.bin"
 {
 	echo "// Made by tools/mkbios.sh from src/bios: arq3DO's own boot ROM"

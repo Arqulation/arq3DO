@@ -64,7 +64,8 @@ and isn't planned.
    system takes the screen. Fast Boot leaves the intro out, and so does a disc change. The oldest
    systems, which know nothing of PAL, have their display list corrected for it. The second
    ROM's Japanese characters are Noto Sans CJK's, in a volume laid out as the discs' systems expect it (src/bios/kanji);
-   some games start with nothing but a black screen without them. Not done: music CDs.
+   some games start with nothing but a black screen without them. A music CD is played by a player of its own
+   (player.c): the sectors go through a ring in memory that one of the sound DSP's channels goes round.
 
 ## Not known yet
 

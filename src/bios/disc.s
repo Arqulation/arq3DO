@@ -19,6 +19,15 @@
 	.equ NTSC, 0x10101
 	.equ PAL, 0x20203
 
+@ Not a 3DO disc: if there is music on it, that is played until the disc is taken out
+other_disc:
+	bl intro_wait
+	bl player
+	cmp r0, #0
+	ldreq r0, =bad_disc
+	ldrne r0, =no_disc
+	b message
+
 start_disc:
 	mov r0, #0
 	mov r1, #1
@@ -33,8 +42,7 @@ start_disc:
 	moveq r1, r1, lsr #16
 	ldreq r2, =0x5A5A
 	cmpeq r1, r2
-1:	ldrne r0, =bad_disc
-	bne message
+1:	bne other_disc
 
 	@ The index is right after it
 	mov r0, #1
