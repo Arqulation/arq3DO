@@ -4,10 +4,12 @@
 
 @ The disc: its label, its index, and the system it brings
 
-	@ Entries of the index: 32 bytes each, 0x0F first, then the kind. (Kind 0x14 is the disc's title picture)
+	@ Entries of the index: 32 bytes each, 0x0F first, then the kind
 	.equ KIND_SYSTEM, 0x07
 	.equ KIND_START, 0x0D          @ the disc's own start-up code: this ROM does its work, but its version counts
 	.equ KIND_MISC, 0x10
+	.equ KIND_TITLE, 0x14          @ the title picture: 24 bytes, a frame buffer, then a signature
+	.equ TITLE_HEAD, 24
 	@ Where the system expects things
 	.equ MISC_OLD, 0x1E000
 	.equ MISC_NEW, 0xE000
@@ -144,6 +146,27 @@ start_disc:
 	ldr r2, [r2, #12]
 	bl copy
 
+	@ The title picture, which not all discs have
+	ldr r4, =index_title
+	bl load_buffer
+	cmp r0, #0
+	bne 1f
+	ldr r0, =BUFFER
+	ldmia r0, {r1, r2}
+	ldr r3, =0x01415050            @ "APPSCRN"
+	cmp r1, r3
+	ldreq r3, =0x5343524E
+	cmpeq r2, r3
+	bne 1f
+	add r0, r0, #TITLE_HEAD
+	ldr r2, =TITLE
+	mov r1, #TITLE_END - TITLE
+	bl copy
+	ldr r0, =TITLE
+	bl introTitle
+	ldr r0, =titled
+	str r0, [r0]
+1:
 	@ The volume's label, the vectors and the services
 	ldr r0, =LABEL
 	mov r1, #0x84
@@ -164,20 +187,34 @@ start_disc:
 	movhi r1, #SERVICES
 	strhi r0, [r1, #television - services]
 
+	bl intro_wait
 	mov r0, #BUFFER
 	ldr r1, =OWN
 	bl clear
-	mov r0, #SCREEN
-	mov r1, #VRAM_END
+	mov r0, #SCREEN                @ all but the picture
+	ldr r1, =TITLE
 	bl clear
+	ldr r5, =titled
+	ldr r5, [r5]
+	cmp r5, #0
+	ldrne r0, =TITLE_END
+	ldreq r0, =TITLE
+	ldrne r1, =TITLE_LIST
+	moveq r1, #VRAM_END
+	bl clear
+	cmp r5, #0
+	ldrne r0, =TITLE_LIST_END
+	movne r1, #VRAM_END
+	blne clear
 	ldr r0, =hardware              @ (the timers start again, and nothing waits)
 1:	ldmia r0!, {r1, r2}
 	cmp r1, #0
 	strne r2, [r1]
 	bne 1b
-	mov r0, #MADAM
-	mov r1, #0x10000               @ no picture: the system brings its own
-	str r1, [r0, #8]
+	cmp r5, #0
+	moveq r0, #MADAM
+	moveq r1, #0x10000             @ no picture: the system brings its own
+	streq r1, [r0, #8]
 	ldr sp, =registers
 	ldr pc, =leave
 
@@ -203,13 +240,16 @@ load_buffer:
 
 @ Copies r1 bytes, rounded up to words, from r0 to r2
 copy:
+	stmfd sp!, {lr}
 	cmp r1, #0
-	movle pc, lr
+	ble 2f
 1:	ldr r3, [r0], #4
 	str r3, [r2], #4
+	tst r1, #0xFC0                 @ (now and then)
+	bleq tick
 	subs r1, r1, #4
 	bgt 1b
-	mov pc, lr
+2:	ldmfd sp!, {pc}
 
 @ Finds /System/Kernel/misc_code: r0 is its sector, r1 its length, or 0 when it isn't there
 find_misc:
@@ -302,7 +342,10 @@ index:
 index_system:	.word KIND_SYSTEM, 0, 0, 0
 index_start:	.word KIND_START, 0, 0, 0
 index_misc:	.word KIND_MISC, 0, 0, 0
+index_title:	.word KIND_TITLE, 0, 0, 0
 		.word 0
+
+titled:	.word 0                        @ not 0: it is on the screen
 
 @ r0-r8 as the system finds them, and where it starts
 registers:	.word 0x10000, 0x100, INFO, MISC_OLD, CLIO, 1, 0x100, INFO, MISC_OLD, 0x10000

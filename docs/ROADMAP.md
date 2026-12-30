@@ -56,9 +56,10 @@ and isn't planned.
 10. **A BIOS of its own.** (src/bios, built by tools/mkbios.sh) Discs start without a console's ROM: it sets the hardware up,
    reads the disc's index, puts the disc's own system in memory and starts it, or says on a plain screen that there is
    no disc. It is ARM code that the emulated CPU runs like any ROM. A disc of each of the 18 versions of the system
-   starts. A console's ROM is used first when there is one. Not done: music CDs, the second ROM's Japanese characters,
-   the disc's title picture while it loads, and the oldest systems on a PAL console, which repeat the top of their
-   picture below it.
+   starts. A console's ROM is used first when there is one. While the disc loads it plays an intro (intro.c: the cel
+   engine draws it, and the sound DSP works its voices out by itself), then it shows the disc's title picture until the
+   system takes the screen. Fast Boot leaves the intro out, and so does a disc change. Not done: music CDs, the second
+   ROM's Japanese characters, and the oldest systems on a PAL console, which repeat the top of their picture below it.
 
 ## Not known yet
 

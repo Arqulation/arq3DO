@@ -3,7 +3,8 @@
 @ SPDX-License-Identifier: GPL-2.0-or-later
 
 @ arq3DO's own boot ROM, used when there is no console's: it sets the hardware up, reads the disc's label and
-@ index, loads the disc's own system and starts it. Without a disc it says so on a plain screen.
+@ index, loads the disc's own system and starts it. Meanwhile the intro plays (intro.c), and then the disc's title
+@ picture is shown. Without a disc it says so on a plain screen.
 @
 @ Nothing of a console's ROM is in it, and none was read for it. It was written from arq3DO's own source, the
 @ files on the discs, and what a disc's system was seen to be given and to ask for.
@@ -18,6 +19,7 @@
 	@ CLIO's registers
 	.equ CSTAT, 0x28
 	.equ CSTAT_DISC, 0x40
+	.equ CSTAT_WATCHDOG, 0x02
 	.equ ADBIO, 0x84
 	.equ VCNT, 0x34
 	.equ CHANGED, 0x410
@@ -42,7 +44,15 @@
 	.equ DRAM_END, 0x00200000
 	.equ SCREEN, 0x00200000        @ in the VRAM: the frame buffer
 	.equ LIST, 0x002F0000          @ and the display list
+	.equ TITLE, 0x002A2000         @ the disc's title picture, and its display list: the system finds them on the screen
+	.equ TITLE_END, TITLE + 320 * 240 * 2
+	.equ TITLE_LIST, LIST + 0xC00
+	.equ TITLE_LIST_END, LIST + 0x1000
 	.equ VRAM_END, 0x00300000
+
+	@ A word at the memory's end: this number there says not to play the intro again
+	.equ AGAIN, 0x001FFFFC
+	.equ AGAIN_KEY, 0x61335244
 
 	.equ INFO, 0x7560              @ what the system is told about the volume
 
@@ -51,7 +61,7 @@
 	.equ PAPER, 0x0866             @ colours: five bits each of red, green and blue
 	.equ INK, 0x7FFF
 	.equ PALE, 0x4E73
-	.equ ACCENT, 0x7E88
+	.equ ACCENT, 0x7F6C
 
 @ ---------------------------------------------------------------------------------------------------------------
 @ In the ROM
@@ -62,10 +72,20 @@ _start:
 	@ The ROM is at address 0 too, until something is written there
 	ldr pc, =cold
 	.ltorg
+	.org 0x10
+	@ What an emulator may change. Bit 0: no intro
+settings:
+	.word 0
+	.ascii "arq3DO"
+	.align 4
 
 cold:
 	msr cpsr_cxsf, #0xD3           @ supervisor, no interrupts
 	@ A system that finds its disc changed starts the ARM again, and only that. Everything has to: the watchdog does it
+	mov r0, #MADAM
+	mov r1, #0x29                  @ 2 MB of DRAM and 1 MB of VRAM
+	str r1, [r0, #4]
+	ldr r2, =AGAIN
 	mov r0, #CLIO
 	ldr r1, [r0, #CSTAT]
 	tst r1, #CSTAT_DISC
@@ -74,9 +94,13 @@ cold:
 	movne r1, #0xC8
 	strne r1, [r0, #ADBIO]
 1:	bne 1b
+	@ That, or a disc put in while the screen asked for one: no intro. r11 is kept for main
+	tst r1, #CSTAT_WATCHDOG
+	ldrne r11, =AGAIN_KEY
+	ldreq r11, [r2]
+	mov r1, #0
+	str r1, [r2]
 	mov r0, #MADAM
-	mov r1, #0x29                  @ 2 MB of DRAM and 1 MB of VRAM
-	str r1, [r0, #4]
 	ldr r1, =0x178906              @ how long the ROM takes
 	str r1, [r0, #0xC]
 	mov r1, #0
@@ -134,7 +158,17 @@ main:
 	bl clear
 	bl battery
 	bl region
-	bl display
+	cmp r0, #280
+	movls r0, #0
+	movhi r0, #1
+	ldr r1, =AGAIN_KEY
+	cmp r11, r1
+	ldrne r1, =settings
+	ldrne r1, [r1]
+	eorne r1, r1, #1
+	andne r1, r1, #1
+	moveq r1, #0
+	bl introStart
 	bl drive_open
 	bl drive_flags
 	tst r0, #DRIVE_DISC
@@ -144,6 +178,13 @@ main:
 
 @ Shows a message (r0) and waits until the disc is another: then everything starts again
 message:
+	mov r4, r0
+	bl intro_wait
+	ldr r0, =LIST
+	mov r1, #SCREEN
+	mov r2, #0
+	bl display
+	mov r0, r4
 	bl show
 	bl drive_flags
 	and r4, r0, #DRIVE_DISC
@@ -158,7 +199,25 @@ message:
 	beq message
 	mov r0, #60
 	bl wait_fields
+	ldr r0, =AGAIN
+	ldr r1, =AGAIN_KEY
+	str r1, [r0]
 	ldr pc, =cold
+
+@ Lets the intro do what a new field wants done. Keeps all registers, so that it can go into any loop
+tick:
+	stmfd sp!, {r0-r3, r12, lr}
+	bl introTick
+	ldmfd sp!, {r0-r3, r12, pc}
+
+@ Waits until the intro is over
+intro_wait:
+	stmfd sp!, {lr}
+1:	bl introTick
+	cmp r0, #0
+	bne 1b
+	bl introEnd
+	ldmfd sp!, {pc}
 
 @ r0 to r1 becomes 0
 clear:
@@ -229,21 +288,26 @@ region:
 	str r0, [r1]
 	mov pc, lr
 
-@ Dark lines, then 240 of the frame buffer
+@ Makes a display list at r0, and shows it: dark lines, then those of the frame buffer at r1, which is 320 by 240, or
+@ 384 by 288 if r2 isn't 0 (for PAL)
+	.globl display
 display:
-	ldr r0, =LIST
-	ldr r1, =lines
-	ldr r1, [r1]
-	cmp r1, #280
+	cmp r2, #0
+	ldrne r12, =0x00A10000 | 33 << 9 | 288
+	ldreq r12, =0x00210000 | 33 << 9 | 240
+	movne r2, #16
+	bne 1f
+	ldr r2, =lines
+	ldr r2, [r2]
+	cmp r2, #280
 	mov r2, #16
 	movhi r2, #40                  @ (PAL shows 288)
+1:
 	add r3, r0, #0x20
 	str r2, [r0]
 	str r3, [r0, #12]
 	@ The picture's entry: its address, and 32 colours that go up evenly
-	ldr r1, =0x00210000 | 33 << 9 | 240
-	str r1, [r3]
-	mov r1, #SCREEN
+	str r12, [r3]
 	str r1, [r3, #4]
 	str r1, [r3, #8]
 	add r2, r0, #0x200
@@ -423,13 +487,15 @@ drive_send:
 
 @ Waits for the bits r0 in the drive's poll register, or some seconds. Comes back with those that are set; 0: none came
 drive_wait:
+	stmfd sp!, {lr}
 	mov r3, #CLIO
 	mov r12, #0x200                @ fields
 	ldr r1, [r3, #VCNT]
-1:	ldr r2, [r3, #POLL]
+1:	bl tick
+	ldr r2, [r3, #POLL]
 	ands r2, r2, r0
 	movne r0, r2
-	movne pc, lr
+	ldmnefd sp!, {pc}
 	ldr r2, [r3, #VCNT]
 	eor r1, r1, r2
 	tst r1, #0x800
@@ -438,7 +504,7 @@ drive_wait:
 	subs r12, r12, #1
 	bne 1b
 	mov r0, #0
-	mov pc, lr
+	ldmfd sp!, {pc}
 
 drive_answer:
 	stmfd sp!, {lr}

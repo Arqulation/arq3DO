@@ -54,11 +54,13 @@ void tdoSetRom(uint32_t* rom, const uint8_t* data, size_t size) {
 }
 
 // arq3DO's own, for who has no console's (src/bios)
-void tdoOwnRom(uint32_t* rom) {
+void tdoOwnRom(uint32_t* rom, bool intro) {
 	static const uint8_t own[] = {
 #include "../bios/bios.inc"
 	};
+	enum { SETTINGS = 0x10, NO_INTRO = 1 };    // (bios.s)
 	tdoSetRom(rom, own, sizeof(own));
+	rom[SETTINGS / 4] |= intro ? 0 : NO_INTRO;
 }
 
 // The arcade games' discs carry nothing that says so: they are known by the numbers in their labels

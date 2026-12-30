@@ -38,6 +38,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "system", { { "auto", "Auto" }, { "fz10", "Panasonic FZ-10" }, { "fz1", "Panasonic FZ-1" }, { "goldstar", "Goldstar GDO-101M" },
 			{ "try", "Sanyo TRY (Japan)" }, { "fz1j", "Panasonic FZ-1 (Japan)" }, { "fz10j", "Panasonic FZ-10 (Japan)" },
 			{ "fz10e", "Panasonic FZ-10 (Europe)" }, { "fz1e", "Panasonic FZ-1 (Europe)" }, { NULL, NULL } }, "auto" },
+	{ "arq_3do_fast_boot", "Fast Boot", NULL,
+		"Skips the intro of arq3DO's own BIOS, which is used when there is no console's ROM. Applies on Restart.",
+		NULL, "system", { { "Off", NULL }, { "On", NULL }, { NULL, NULL } }, "Off" },
 #ifdef TDO_JIT
 	{ "arq_3do_cpu_core", "CPU Emulation", NULL,
 		"Recompiler: fastest. Interpreter: runs the game one instruction at a time, with the same timing and results and no generated code; slower, for systems that don't allow generated code.",
@@ -370,6 +373,13 @@ static const struct TdoRom* usualRom(const char* wanted) {
 	return &tdoRoms[0];
 }
 
+static bool ownBios;            // there is no console's ROM
+
+static void ownRom(void) {
+	const char* const fast = optionValue(environ_cb, "arq_3do_fast_boot");
+	tdoOwnRom(tdo.rom, !fast || strcmp(fast, "On"));
+}
+
 bool retro_load_game(const struct retro_game_info* game) {
 	enum retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
 	// (Achievements read the DRAM as its words are kept here, in the host's order: what the sets for this machine expect)
@@ -392,8 +402,9 @@ bool retro_load_game(const struct retro_game_info* game) {
 	if (rom < 0 && cabinet == TDO_CONSOLE && strcmp(wanted, "auto")) {
 		rom = findRoms("auto");
 	}
-	if (rom < 0) {
-		tdoOwnRom(tdo.rom);
+	ownBios = rom < 0;
+	if (ownBios) {
+		ownRom();
 	}
 	if (logger) {
 		logger(RETRO_LOG_INFO, "arq3DO: %s\n", rom < 0 ? "no console's ROM in the system folder: arq3DO's own BIOS" : tdoRoms[rom].name);
@@ -420,6 +431,9 @@ void retro_unload_game(void) {
 
 // (The battery keeps the NVRAM)
 void retro_reset(void) {
+	if (ownBios) {
+		ownRom();                 // (Fast Boot may have changed)
+	}
 	uint8_t kept[TDO_NVRAM_SIZE];
 	memcpy(kept, tdo.nvram, sizeof(kept));
 	tdoPower(&tdo);

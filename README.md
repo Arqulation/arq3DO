@@ -11,7 +11,7 @@ doesn't matter; `panafz10.bin`, `panafz1.bin` and `goldstar.bin` are the usual o
 second ROM with their characters (`panafz1j-kanji.bin`).
 
 Without any of them arq3DO starts discs with a BIOS of its own (src/bios), written for it from scratch. It doesn't play
-music CDs, and hasn't the Japanese characters that some games take from the second ROM.
+music CDs, and hasn't the Japanese characters that some games take from the second ROM. Fast Boot skips its intro.
 
 The arcade games of American Laser Games' 3DO board need the board's own ROM, `saot_rom2.bin`, unpacked beside the
 others. Select is the coin slot, L3 the service button; the guns are aimed as the Gun Input option says, and a trackball
@@ -35,3 +35,4 @@ without a frontend; `tests/tdorun.c` lists what it takes.
 ## License
 
 GPL-2.0-or-later (see [LICENSE](LICENSE)). The shared parts in `arqulators` list their own.
+The letters of the BIOS's intro are drawn from Chakra Petch (SIL Open Font License 1.1).
