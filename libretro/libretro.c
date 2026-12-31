@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "libretro.h"
+#include "archive.h"
 #include "disc.h"
 #include "files.h"
 #include "options.h"
@@ -78,6 +79,11 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_3do_mouse_sensitivity", "Mouse Sensitivity", NULL, NULL,
 		NULL, "input", { { "25%", NULL }, { "50%", NULL }, { "75%", NULL }, { "100%", NULL }, { "125%", NULL }, { "150%", NULL }, { "200%", NULL },
 			{ NULL, NULL } }, "100%" },
+	{ "arq_3do_archives", "Archives", NULL,
+		"How a disc in a .zip or .7z is read. In Place reads it from the archive as it is (a .7z, or a CHD "
+		"inside, goes to RAM). RAM refuses a disc it has no room for; Compressed RAM needs about a quarter "
+		"less. Applies when a game next starts.",
+		NULL, "media", { { "In Place", NULL }, { "RAM", NULL }, { "RAM, compressed", "Compressed RAM" }, { "Storage", NULL }, { NULL, NULL } }, "In Place" },
 	{ "arq_3do_cd_read", "CD Read Speed", NULL, "Loads faster. Films and music that are timed by the disc can go wrong.",
 		NULL, "media", { { "1x", NULL }, { "2x", NULL }, { "4x", NULL }, { "8x", NULL }, { NULL, NULL } }, "1x" },
 	{ "arq_3do_cd_seek", "CD Seek Speed", NULL, "Goes from one place on the disc to another faster. Instant takes no time for it.",
@@ -120,7 +126,9 @@ static void readOptions(void) {
 
 // --- Discs, and swapping them
 
-static char imagePath[4096];  // the one loaded, maybe a list
+static char gamePath[4096];   // the one the frontend gave, maybe a list or an archive
+static char imagePath[8300];  // and what is opened: itself, or the image in its archive
+static struct Archive* archive;
 static int listed;            // discs it names
 static char added[16][4096];  // and those the frontend adds
 static int discs, discIndex;
@@ -186,7 +194,7 @@ static bool setInitialImage(unsigned index, const char* path) {
 }
 
 static const char* pathOf(unsigned index) {
-	return index >= (unsigned) discs ? "" : index < (unsigned) listed ? imagePath : added[index - (unsigned) listed];
+	return index >= (unsigned) discs ? "" : index < (unsigned) listed ? gamePath : added[index - (unsigned) listed];
 }
 
 static bool getImagePath(unsigned index, char* path, size_t length) {
@@ -205,18 +213,58 @@ static bool getImageLabel(unsigned index, char* label, size_t length) {
 	return path[0] != 0;
 }
 
+// A disc in a .zip or .7z, read the way the Archives option says
+static bool openArchive(const char* path) {
+	const char* const where = optionValue(environ_cb, "arq_3do_archives");
+	enum ArchiveMode const mode = !where || !strcmp(where, "In Place") ? ARCHIVE_IN_PLACE : !strcmp(where, "RAM, compressed") ? ARCHIVE_RAM_COMPRESSED :
+		!strcmp(where, "Storage") ? ARCHIVE_STORAGE : ARCHIVE_RAM;
+	const char* folder = NULL;
+	if (mode == ARCHIVE_STORAGE && !environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &folder)) {
+		folder = NULL;
+	}
+	char text[512];
+	archive = archiveOpen(path, mode, folder, text, sizeof(text));
+	if (!archive) {
+		arqLoadError(environ_cb, logger, "arq3DO", "%s", text);
+		return false;
+	}
+	snprintf(imagePath, sizeof(imagePath), "%s", archiveImage(archive));
+	archiveDescribe(archive, text, sizeof(text));
+	struct retro_message message = { text, 600 };
+	environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+	if (logger) {
+		logger(RETRO_LOG_INFO, "arq3DO: %s\n", text);
+	}
+	return true;
+}
+
+static void closeGame(void) {
+	closeDisc();
+	archiveClose(archive);
+	archive = NULL;
+}
+
 static bool firstDisc(const char* path) {
 	discs = listed = discIndex = 0;
 	trayOpen = false;
 	if (!path) {
 		return true;
 	}
+	snprintf(gamePath, sizeof(gamePath), "%s", path);
 	snprintf(imagePath, sizeof(imagePath), "%s", path);
-	int const count = discCount(path);
+	if (archiveIs(path) && !openArchive(path)) {
+		return false;
+	}
+	int const count = discCount(imagePath);
 	discs = listed = count > 0 ? count : 1;
 	discIndex = initialIndex < (unsigned) discs ? (int) initialIndex : 0;
-	tdo.disc = discOpenIndex(path, discIndex);
-	return tdo.disc != NULL;
+	tdo.disc = discOpenIndex(imagePath, discIndex);
+	if (!tdo.disc) {
+		arqLoadError(environ_cb, logger, "arq3DO", "the disc can't be read");
+		closeGame();
+		return false;
+	}
+	return true;
 }
 
 // --- The frontend
@@ -260,7 +308,7 @@ void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arq3DO";
 	info->library_version = "1.0";
-	info->valid_extensions = "chd|cue|iso|m3u|zip|7z";
+	info->valid_extensions = "cue|chd|ccd|iso|mds|ecm|m3u|zip|7z";
 	info->need_fullpath = true;
 	info->block_extract = true;
 }
@@ -393,7 +441,6 @@ bool retro_load_game(const struct retro_game_info* game) {
 	}
 	readOptions();
 	if (!firstDisc(game ? game->path : NULL)) {
-		arqLoadError(environ_cb, logger, "arq3DO", "the disc can't be read");
 		return false;
 	}
 	const char* const option = optionValue(environ_cb, "arq_3do_bios");
@@ -433,7 +480,7 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 }
 
 void retro_unload_game(void) {
-	closeDisc();
+	closeGame();
 	loaded = false;
 }
 

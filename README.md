@@ -21,7 +21,8 @@ turns with the left stick, the directions or a mouse.
 The left stick presses the pad's directions too, unless Left Stick as D-Pad is off. With a flight stick, or a gun aimed
 by the stick, it does that work instead.
 
-Discs: `.chd`, `.cue`, `.iso`, `.m3u`, or a `.zip` or `.7z` with one inside.
+Discs: `.chd`, `.cue`, `.ccd`, `.iso`, `.mds`, `.ecm`, `.m3u`, or a `.zip` or `.7z` with one inside. The Archives option says
+how those two are read.
 
 ## Building
 
