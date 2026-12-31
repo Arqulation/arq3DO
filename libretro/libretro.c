@@ -353,7 +353,7 @@ void retro_run(void) {
 	int enabled = RETRO_AV_ENABLE_VIDEO;
 	tdo.unseen = environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &enabled) && !(enabled & RETRO_AV_ENABLE_VIDEO);
 	// (Whether the game has started is the console's state, not this run's: states and running ahead go by it too)
-	tdo.faster = stockDuringBoot && !tdo.cels.started ? 0 : cpuClock;
+	tdo.faster = stockDuringBoot && tdo.cels.program == PROGRAM_AWAITED ? 0 : cpuClock;
 	tdoRunField(&tdo);
 	audio_batch_cb(tdo.samples, tdo.sampleCount);
 	int const scale = tdo.sharp ? 2 : 1;

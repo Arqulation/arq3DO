@@ -647,6 +647,8 @@ void dspWrite(struct Tdo* t, uint32_t offset, uint32_t value) {
 		d->asleep = d->locked = false;
 	} else if (offset == REG_RUN) {
 		d->running = value & 1;
-		t->cels.started |= d->running && (t->cpu.spsr & 0x1F) == 0x10;    // (as celStart has it)
+		if (d->running && (t->cpu.spsr & 0x1F) == 0x10) {    // (as celStart has it)
+			t->cels.program = PROGRAM_STARTED;
+		}
 	}
 }

@@ -1200,7 +1200,9 @@ void celStart(struct Tdo* t) {
 	t->cels.next = madamDma(t, 26)[1];
 	t->cels.running = true;
 	// (Its system starts the engine when a program in user mode asks. A BIOS's intro does without either)
-	t->cels.started |= (t->cpu.spsr & 0x1F) == 0x10;
+	if ((t->cpu.spsr & 0x1F) == 0x10) {
+		t->cels.program = PROGRAM_STARTED;
+	}
 }
 
 void celRun(struct Tdo* t) {

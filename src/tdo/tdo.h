@@ -98,10 +98,14 @@ struct TdoMadam {
 	int64_t matrixDone;          // when the matrix unit's process ends
 };
 
+// Whether the disc's program has drawn, or switched the DSP on, since the console last started: its system is up. (A state
+// of version 1.0 doesn't say)
+enum Program { PROGRAM_UNKNOWN, PROGRAM_AWAITED, PROGRAM_STARTED };
+
 // The cel engine: what it keeps from one control block to the next
 struct TdoCels {
 	bool running;
-	bool started;                 // the disc's program has drawn, or switched the DSP on, since the console last started: its system is up
+	uint8_t program;              // enum Program
 	uint32_t next;                // the control block to come
 	uint32_t flags, pre0, pre1, pixc;
 	int32_t x, y, hdx, hdy, vdx, vdy, hddx, hddy;

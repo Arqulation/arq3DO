@@ -232,10 +232,10 @@ int main(int argc, char** argv) {
 				}
 				d->z = 512;
 			}
-			t.faster = i >= clockFrom && (t.cels.started || !clockStarted) ? speedClock / 25 - 4 : 0;
+			t.faster = i >= clockFrom && (t.cels.program != PROGRAM_AWAITED || !clockStarted) ? speedClock / 25 - 4 : 0;
 			cheatsApply(&t, &cheats);
 			tdoRunField(&t);
-			if (t.cels.started && !programAt) {
+			if (t.cels.program == PROGRAM_STARTED && !programAt) {
 				programAt = i;
 			}
 			clock_t const ran = clock();
