@@ -1,18 +1,18 @@
 # arq3DO
 
-An emulator of the 3DO Interactive Multiplayer, as a libretro core and an app of its own. It is new: the first
-games start and can be played, with sound, but few have been tried. [docs/ROADMAP.md](docs/ROADMAP.md) has what is done
-and what comes next.
+An emulator of the 3DO Interactive Multiplayer and the arcade games built on it, as a libretro core and an app of its
+own, for ARM and x86 handhelds. Discs start without a console's ROM. [docs/ROADMAP.md](docs/ROADMAP.md) has what is done,
+what comes next and what is still a guess.
 
-## Files it needs
+## Files it can use
 
-The ROM of a 3DO console, in the system folder or a folder `3do` in it. It is found by its contents, so its name
-doesn't matter; `panafz10.bin`, `panafz1.bin` and `goldstar.bin` are the usual ones. The Japanese consoles have a
-second ROM with their characters (`panafz1j-kanji.bin`).
+None for home discs: arq3DO starts them with a BIOS of its own (src/bios), written for it from scratch, with the
+Japanese characters some games need. It plays music CDs as well: A plays, B stops, C pauses, and L and R change the
+track. Fast Boot skips its intro.
 
-Without any of them arq3DO starts discs with a BIOS of its own (src/bios), written for it from scratch. It has
-the Japanese characters too, for its own use and for a Japanese console's ROM whose second one is missing. It plays
-music CDs as well: A plays, B stops, C pauses, and L and R change the track. Fast Boot skips its intro.
+A console's ROM is used instead when there is one, in the system folder or a folder `3do` in it. It is found by its
+contents, so its name doesn't matter; `panafz10.bin`, `panafz1.bin` and `goldstar.bin` are the usual ones. The Japanese
+consoles have a second ROM with their characters (`panafz1j-kanji.bin`); without it arq3DO's own are used.
 
 The arcade games of American Laser Games' 3DO board need the board's own ROM, `saot_rom2.bin`, unpacked beside the
 others. Select is the coin slot, L3 the service button; the guns are aimed as the Gun Input option says, and a trackball
