@@ -238,6 +238,10 @@ static bool openArchive(const char* path) {
 	return true;
 }
 
+// (for the app's achievements: app/hooks.c)
+const char* arq3doImage(void);
+const char* arq3doImage(void) { return imagePath; }
+
 static void closeGame(void) {
 	closeDisc();
 	archiveClose(archive);
