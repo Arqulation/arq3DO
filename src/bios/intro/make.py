@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# make.py: writes data.h: the intro's letters (ARQ3DO and "Open BIOS", 4 bits a pixel, 16 greys), the sound
-# DSP's program and the notes. Needs Pillow and the arqulators submodule's Chakra Petch Bold.
+# make.py: writes data.h: the intro's letters (ARQ3DO and "Open BIOS", 4 bits a pixel, 16 greys), those of the
+# messages' headings, the sound DSP's program and the notes. Needs Pillow and the arqulators submodule's Chakra Petch Bold.
 import math, os
 from PIL import Image, ImageDraw, ImageFont
 
@@ -117,6 +117,21 @@ texels += [[0] * w4 for _ in range(sub_y - h)]
 texels += [[(small.getpixel((x, y)) * 15 + 127) // 255 if x < sub_w else 0 for x in range(w4)] for y in range(sub_h)]
 
 
+# The headings of bios.s's messages: what letters they have, side by side, each from a word on. None goes below the line
+heads = ["No disc", "This isn't a 3DO disc", "The disc can't be read"]
+head_font = ImageFont.truetype(os.path.join(here, '../../../arqulators/app/fonts/ChakraPetch-Bold.ttf'), 20)
+head_letters = ''.join(sorted(set(''.join(heads)) - {' '}))
+head_glyphs = []
+for ch in head_letters:
+    m = Image.new('L', (32, 40), 0)
+    ImageDraw.Draw(m).text((0, 0), ch, font=head_font, fill=255)
+    head_glyphs.append((m, (m.getbbox()[2] + 7) // 8, round(head_font.getlength(ch))))
+head_top = min(m.getbbox()[1] for m, _, _ in head_glyphs)
+head_h = max(m.getbbox()[3] for m, _, _ in head_glyphs) - head_top
+head_rows = [[(m.getpixel((x, y)) * 15 + 127) // 255 for m, words, _ in head_glyphs for x in range(words * 8)]
+             for y in range(head_top, head_top + head_h)]
+head_at = [sum(words for _, words, _ in head_glyphs[:i]) for i in range(len(head_glyphs) + 1)]
+
 # --- The sound DSP's program: fourteen voices, each a wave worked out from its phase, and four echoes
 #
 # What the ARM writes (EI), four words to a voice: its step (32 bits: the phase goes round once a wave) and how loud
@@ -213,6 +228,11 @@ for name, rows in (('First', halves[0]), ('Second', halves[1]),
                    ('Sub', [row[:sub_w] + [0] * (-sub_w % 8) for row in texels[sub_y:]])):
     lines.append('#define %s_WORDS %d' % (name.upper(), len(rows[0]) // 8))
     lines += table('uint32_t', 'letters' + name, packed(rows), '0x%08x', 10)
+lines += ['#define HEAD_WORDS %d' % head_at[-1], '#define HEAD_H %d' % head_h, '#define HEAD_SPACE %d' % round(head_font.getlength(' '))]
+lines += table('uint32_t', 'lettersHead', packed(head_rows), '0x%08x', 10)
+lines += table('uint8_t', 'headLetters', [ord(ch) for ch in head_letters], '%d', 20)
+lines += table('uint8_t', 'headAt', head_at, '%d', 20)
+lines += table('uint8_t', 'headWidths', [wide for _, _, wide in head_glyphs], '%d', 20)
 lines.insert(3, '#define LOGO_SPLIT %d' % split)
 lines += table('uint32_t', 'dspCode', [code[i] << 16 | code[i + 1] for i in range(0, len(code), 2)], '0x%08x', 10)
 lines += ['', '#define ECHOES { %s }' % ', '.join(str(n) for n in echoes)]
@@ -232,4 +252,4 @@ lines += ['', '#define SHAPE_SWING %d' % swing]
 lines += table('int32_t', 'shapeTurn', [f(math.radians(swing * j / 128)) for j in range(129) for f in
                (lambda a: round(16384 * math.cos(a)), lambda a: round(16384 * math.sin(a)))], '%d', 16)
 open(os.path.join(here, 'data.h'), 'w').write('\n'.join(lines) + '\n')
-print('letters %dx%d, size %d, split %d' % (w, h, size, split))
+print('letters %dx%d, size %d, split %d; heading %s: %d words, %d high' % (w, h, size, split, head_letters, head_at[-1], head_h))

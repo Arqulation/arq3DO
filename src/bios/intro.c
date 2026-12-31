@@ -9,7 +9,8 @@
 // out by itself. Letters, notes and the DSP's program are from intro/make.py.
 //
 // The disc loads meanwhile: whatever waits or copies calls introTick, which does something once a field. After
-// the intro, or in its place, that is what shows the disc's title picture.
+// the intro, or in its place, that is what shows the disc's title picture. Without a disc that starts there is a
+// message instead, under the same plates and letters.
 //
 // The ARM60 has no halfwords and no long multiplies, so there are no 16-bit types here, and no division by
 // a constant: tools/mkbios.sh looks for them.
@@ -53,6 +54,9 @@ enum { BAND_ACROSS = 110, BAND_DOWN = 81 };    // the overlap's part of each sid
 enum { VOICES = 14, CHORD = 12, ENTER = FADE_IN, ARRIVE = SHOWN, RELEASE = 372 };
 enum { QUIET = -1701, FALL = 21, PLUCK_FALL = 26, SILENT = -2560 };    // (-40 dB; 30 and 37 dB a second; -60 dB)
 
+// A message: how much higher the plates and letters are, and where its lines go
+enum { RAISED = 20, HEAD_TOP = 166, LINE_TOP = 194, LINE_STEP = 13, MESSAGE_FADE = 32, MESSAGE_LIST = 0x2F0000 };
+
 struct Voice { int32_t to; uint32_t left, right; };
 static const struct Voice voices[CHORD] = {
 	{ NOTE_C1, 0x2400, 0x2400 }, { NOTE_C2, 0x1D40, 0x15C0 }, { NOTE_C2_UP, 0x15C0, 0x1D40 }, { NOTE_G2, 0x15C0, 0x15C0 },
@@ -71,6 +75,7 @@ static const uint32_t echoes[4] = ECHOES;
 // bios.s: a display list with its 32 colours at LIST_COLOURS, for the picture at frame, large for the
 // whole of a PAL console's screen
 extern void display(uint32_t list, uint32_t frame, uint32_t large);
+extern const uint8_t font[];              // font.s: 5 by 7 dots, from the space on
 
 static struct {
 	uint32_t field;                       // as the counter had it last
@@ -214,6 +219,31 @@ static void brightness(uint32_t list, uint32_t level) {
 	}
 }
 
+static void logo(int32_t out, uint32_t bloom, uint32_t level) {
+	// The letters: what is under them is taken away by as much as each pixel covers and they have faded in, then
+	// their grey is added, so that their soft edges and their fade mix with the gold
+	int32_t const drift = DRIFT * out >> 7, left = (320 - LOGO_INK) / 2;
+	// (Exactly so where the plates overlap, as they do in the end; further out the letters are mostly on one of them)
+	ramp(greys[0], BOTH, (128 + bloom - ((uint32_t) out >> 1)) * level >> 7);
+	ramp(greys[1], 0xFFFFFF, level);
+	for (int pass = 0; pass < 2; pass++) {
+		uint32_t const flags = pass ? 0 : CCB_SIGNED, mix = pass ? MIX_ADD : MIX_TAKE;
+		letters(lettersFirst, greys[pass], flags, mix, left, TOP - drift, FIRST_WORDS, LOGO_SPLIT, LOGO_H);
+		letters(lettersSecond, greys[pass], flags, mix, left + LOGO_SPLIT, TOP + drift, SECOND_WORDS, LOGO_INK - LOGO_SPLIT, LOGO_H);
+	}
+}
+
+static void drawCels(uint32_t frame, int32_t large) {
+	cels[celCount - 1].flags |= CCB_LAST;
+	MADAM(CEL_CONTROL) = 2u << 28 | 1 << 22 | 1 << 20;    // (the lowest blue bits as they are)
+	MADAM(CEL_PITCH) = large ? 0x2424 : 0x1414;       // 384 or 320 to a line
+	MADAM(CEL_CLIP) = large ? 287 << 16 | 383 : 239 << 16 | 319;
+	MADAM(CEL_FROM) = frame;
+	MADAM(CEL_TO) = frame;
+	MADAM(CEL_NEXT) = (uint32_t) cels;
+	MADAM(CEL_START) = 1;
+}
+
 static void draw(int32_t f, uint32_t buffer) {
 	uint32_t const frame = FRAME0 + buffer * FRAME_BYTES;
 	celCount = dotCount = 0;
@@ -239,17 +269,7 @@ static void draw(int32_t f, uint32_t buffer) {
 			plate(dim(BOTH, bloom), 0, MIX_ADD, 160 * 16 - (acrossX + downX) / 2, MIDDLE * 16 - (acrossY + downY) / 2,
 				acrossX, acrossY, downX, downY);
 		}
-		// The letters: what is under them is taken away by as much as each pixel covers and they have faded in, then
-		// their grey is added, so that their soft edges and their fade mix with the gold
-		int32_t const drift = DRIFT * out >> 7, left = (320 - LOGO_INK) / 2;
-		// (Exactly so where the plates overlap, as they do in the end; further out the letters are mostly on one of them)
-		ramp(greys[0], BOTH, (128 + bloom - ((uint32_t) out >> 1)) * level >> 7);
-		ramp(greys[1], 0xFFFFFF, level);
-		for (int pass = 0; pass < 2; pass++) {
-			uint32_t const flags = pass ? 0 : CCB_SIGNED, mix = pass ? MIX_ADD : MIX_TAKE;
-			letters(lettersFirst, greys[pass], flags, mix, left, TOP - drift, FIRST_WORDS, LOGO_SPLIT, LOGO_H);
-			letters(lettersSecond, greys[pass], flags, mix, left + LOGO_SPLIT, TOP + drift, SECOND_WORDS, LOGO_INK - LOGO_SPLIT, LOGO_H);
-		}
+		logo(out, bloom, level);
 		for (int32_t b = 0; b < SUB_WORDS; b++) {
 			int32_t const t = f - REVEAL - (b * BAND_FRAMES >> 1);
 			if (t <= 0) {
@@ -259,14 +279,7 @@ static void draw(int32_t f, uint32_t buffer) {
 			letters(lettersSub + b, bands[b], 0, MIX_ADD, (320 - SUB_W) / 2 + b * 8, SUB_TOP, SUB_WORDS, 8, SUB_H);
 		}
 	}
-	cels[celCount - 1].flags |= CCB_LAST;
-	MADAM(CEL_CONTROL) = 2u << 28 | 1 << 22 | 1 << 20;    // (the lowest blue bits as they are)
-	MADAM(CEL_PITCH) = intro.pal ? 0x2424 : 0x1414;       // 384 or 320 to a line
-	MADAM(CEL_CLIP) = intro.pal ? 287 << 16 | 383 : 239 << 16 | 319;
-	MADAM(CEL_FROM) = frame;
-	MADAM(CEL_TO) = frame;
-	MADAM(CEL_NEXT) = (uint32_t) cels;
-	MADAM(CEL_START) = 1;
+	drawCels(frame, intro.pal);
 }
 
 // --- The sound
@@ -425,4 +438,76 @@ void introEnd(void) {
 	}
 	MADAM(CEL_NEXT) = 0;
 	intro.plays = 0;
+}
+
+// --- The messages
+
+// The letter's place in lettersHead, or -1 for a space
+static int32_t headLetter(uint32_t c) {
+	int32_t i = sizeof(headLetters) - 1;
+	while (i >= 0 && headLetters[i] != c) {
+		i--;
+	}
+	return i;
+}
+
+static int32_t headWidth(uint32_t c) {
+	int32_t const i = headLetter(c);
+	return i < 0 ? HEAD_SPACE : headWidths[i];
+}
+
+// A heading, and two lines under it, each ended by a 0
+void messageShow(const uint8_t* s) {
+	volatile uint32_t* const frame = (volatile uint32_t*) FRAME0;
+	for (uint32_t i = 0; i < 320 * 240 / 2; i++) {
+		frame[i] = 0;
+	}
+	display(MESSAGE_LIST, FRAME0, 0);
+	brightness(MESSAGE_LIST, 0);
+	celCount = dotCount = 0;
+	intro.left = 0;
+	intro.top = -(RAISED << 16);
+	placed(dim(UPPER, 128), -1, 0);
+	placed(dim(LOWER, 128), 1, 0);
+	logo(0, 0, 128);
+	intro.top = 0;
+	int32_t x = 0;
+	for (const uint8_t* c = s; *c; c++) {
+		x += headWidth(*c);
+	}
+	x = (320 - x) >> 1;
+	for (; *s; x += headWidth(*s++)) {
+		int32_t const i = headLetter(*s);
+		if (i >= 0) {
+			letters(lettersHead + headAt[i], greys[1], 0, MIX_ADD, x, HEAD_TOP, HEAD_WORDS, (uint32_t) (headAt[i + 1] - headAt[i]) * 8, HEAD_H);
+		}
+	}
+	drawCels(FRAME0, 0);
+	uint32_t const ink = dim(SUB_COLOUR, 128);
+	for (int32_t top = LINE_TOP; top <= LINE_TOP + LINE_STEP; top += LINE_STEP) {
+		const uint8_t* const from = ++s;
+		while (*s) {
+			s++;
+		}
+		x = 160 - (s - from) * 3;
+		for (const uint8_t* c = from; c < s; c++, x += 6) {
+			const uint8_t* const dots = &font[(*c - ' ') * 7];
+			for (int32_t row = 0; row < 7; row++) {
+				// (Two lines to a row of words, the upper one's dots in their upper halves)
+				int32_t const y = top + row;
+				for (int32_t i = 0; i < 5; i++) {
+					if (dots[row] >> (4 - i) & 1) {
+						frame[(y >> 1) * 320 + x + i] |= y & 1 ? ink : ink << 16;
+					}
+				}
+			}
+		}
+	}
+	uint32_t field = CLIO(VCNT) & FIELD;
+	for (uint32_t level = 0; level <= 128; level += 128 / MESSAGE_FADE) {
+		while ((CLIO(VCNT) & FIELD) == field) {
+		}
+		field ^= FIELD;
+		brightness(MESSAGE_LIST, level);
+	}
 }

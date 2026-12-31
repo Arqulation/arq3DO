@@ -58,10 +58,6 @@
 
 	.equ SYSTEM_STACK, 0xDEC8
 
-	.equ PAPER, 0x0866             @ colours: five bits each of red, green and blue
-	.equ INK, 0x7FFF
-	.equ PALE, 0x4E73
-	.equ ACCENT, 0x7F6C
 
 @ ---------------------------------------------------------------------------------------------------------------
 @ In the ROM
@@ -180,12 +176,8 @@ main:
 message:
 	mov r4, r0
 	bl intro_wait
-	ldr r0, =LIST
-	mov r1, #SCREEN
-	mov r2, #0
-	bl display
 	mov r0, r4
-	bl show
+	bl messageShow
 	bl drive_flags
 	and r4, r0, #DRIVE_DISC
 1:	mov r0, #30
@@ -349,97 +341,6 @@ wait_fields:
 	bne 1b
 	mov pc, lr
 
-@ An empty screen with a message: r0 is its heading, a line under it, and another, each ended by a 0
-show:
-	stmfd sp!, {r4-r9, lr}
-	mov r9, r0
-	mov r0, #SCREEN
-	ldr r1, =PAPER * 0x10001
-	add r2, r0, #320 * 240 * 2
-1:	str r1, [r0], #4
-	cmp r0, r2
-	blo 1b
-	ldr r0, =name
-	mov r1, #64
-	mov r2, #5
-	ldr r3, =ACCENT
-	bl text
-	mov r0, r9
-	mov r1, #124
-	mov r2, #2
-	ldr r3, =INK
-	bl text
-	mov r1, #152
-	mov r2, #1
-	ldr r3, =PALE
-	bl text
-	mov r1, #166
-	mov r2, #1
-	ldr r3, =PALE
-	bl text
-	ldmfd sp!, {r4-r9, pc}
-
-@ Writes the text at r0 in the middle of the line at r1, r2 dots to each of a letter's, in the colour r3. Leaves r0
-@ after its end
-text:
-	stmfd sp!, {r4-r11, lr}
-	mov r4, r0
-	mov r5, r1
-	mov r6, r2
-	mov r7, r3
-1:	ldrb r1, [r0], #1
-	cmp r1, #0
-	bne 1b
-	sub r1, r0, r4
-	sub r1, r1, #1                 @ its letters, six dots each
-	add r1, r1, r1, lsl #1
-	mul r2, r1, r6                 @ (half the width)
-	rsb r8, r2, #160               @ x
-2:	ldrb r9, [r4], #1
-	cmp r9, #0
-	beq 9f
-	ldr r0, =font
-	sub r9, r9, #32
-	rsb r9, r9, r9, lsl #3
-	add r9, r9, r0
-	mov r10, #0                    @ the row
-3:	ldrb r11, [r9, r10]
-	mov r12, #0                    @ the dot
-4:	tst r11, #0x10
-	beq 7f
-	@ A square of r6 by r6 dots
-	mla r1, r10, r6, r5
-	mov r2, r6
-5:	mla r0, r12, r6, r8
-	mov r3, r1, lsr #1
-	add r3, r3, r3, lsl #2
-	add r0, r0, r3, lsl #6         @ (320 words to two lines)
-	mov r0, r0, lsl #2
-	add r0, r0, #SCREEN
-	tst r1, #1
-	addne r0, r0, #2
-	mov r3, r6
-	mov r14, r7, lsr #8
-6:	strb r14, [r0]
-	strb r7, [r0, #1]
-	add r0, r0, #4
-	subs r3, r3, #1
-	bne 6b
-	add r1, r1, #1
-	subs r2, r2, #1
-	bne 5b
-7:	mov r11, r11, lsl #1
-	add r12, r12, #1
-	cmp r12, #5
-	blo 4b
-	add r10, r10, #1
-	cmp r10, #7
-	blo 3b
-	add r8, r8, r6, lsl #2
-	add r8, r8, r6, lsl #1
-	b 2b
-9:	mov r0, r4
-	ldmfd sp!, {r4-r11, pc}
 	.ltorg
 
 @ ---- The drive: seven bytes out, a few in, the last of which are its flags
@@ -581,7 +482,6 @@ drive_double:	.byte 0x09, 3, 0x80, 0, 0, 0, 0
 drive_data:	.byte 0x09, 0, 0, 8, 0, 0, 0
 command:	.space 7
 
-name:		.asciz "arq3DO"
 no_disc:	.asciz "No disc"
 		.asciz "Put a 3DO disc in the drive."
 		.asciz "It starts by itself."
