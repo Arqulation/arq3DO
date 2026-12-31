@@ -311,7 +311,7 @@ void retro_set_controller_port_device(unsigned port, unsigned device) {
 void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arq3DO";
-	info->library_version = "1.0";
+	info->library_version = "1.0.1";
 	info->valid_extensions = "cue|chd|ccd|iso|mds|ecm|m3u|zip|7z";
 	info->need_fullpath = true;
 	info->block_extract = true;
