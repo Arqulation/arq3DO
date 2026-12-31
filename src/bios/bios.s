@@ -175,18 +175,23 @@ main:
 @ Shows a message (r0) and waits until the disc is another: then everything starts again
 message:
 	mov r4, r0
+	ldr r5, =no_disc               @ whether there is a disc as long as nothing changes
+	subs r5, r4, r5
+	movne r5, #DRIVE_DISC
 	bl intro_wait
+	bl drive_flags                 @ (it may have changed during the intro)
+	and r0, r0, #DRIVE_DISC
+	cmp r0, r5
+	bne 2f
 	mov r0, r4
 	bl messageShow
-	bl drive_flags
-	and r4, r0, #DRIVE_DISC
 1:	mov r0, #30
 	bl wait_fields
 	bl drive_flags
 	and r0, r0, #DRIVE_DISC
-	cmp r0, r4
+	cmp r0, r5
 	beq 1b
-	cmp r0, #0
+2:	cmp r0, #0
 	ldreq r0, =no_disc             @ taken out
 	beq message
 	mov r0, #60
