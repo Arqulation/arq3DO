@@ -69,7 +69,7 @@ static void picture(const char* name, const uint32_t* dots, int scale) {
 
 // With -2, the one at twice the size goes beside it, its name with an x at the end
 static int speedClock = 100, clockFrom;
-static int programAt;                 // the first field in which the disc's program drew
+static int programAt;                 // the first field in which the disc's program drew or switched the DSP on
 static bool clockStarted;             // only once the disc's program has started
 static struct TdoCheats cheats;
 static void pictures(const char* name) {
@@ -288,7 +288,7 @@ int main(int argc, char** argv) {
 			printf(memory == allFromHalf ? "the state replays the same\n" : "the state replays DIFFERENTLY\n");
 		} else {
 			allFromHalf = memory;
-			printf("the disc's program draws from field %d on\n", programAt);
+			printf("the disc's program draws or sounds from field %d on\n", programAt);
 			printf("end: pc %08x cpsr %08x, everything %08x, %.2f s\n", t.cpu.r[15] - 4, t.cpu.cpsr, memory, (double) (clock() - start) / CLOCKS_PER_SEC);
 			if (speed && slowest) {
 				printf("slowest: %.0f%% from field %d\n", 60 / 59.94 * CLOCKS_PER_SEC / (double) slowest * 100, slowestAt);

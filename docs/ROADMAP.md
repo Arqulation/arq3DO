@@ -53,7 +53,7 @@ and isn't planned.
 9. **What the player can change, and what frontends ask for.** The CPU Clock (25% to 400%) counts all other times in more
    or fewer of the CPU's ticks (tdoTicks), so neither the CPU nor its recompiler knows of it; the cel engine goes with
    it. A disc's system times the console while it starts, and some stop if it is faster, so the clock can wait until the
-   disc's program first draws (TdoCels' started), and does unless told otherwise. The drive can read and seek faster, the picture's edges can be cut off, and cheats (src/tdo/cheats.c) are an
+   disc's program first draws or switches the DSP on (TdoCels' started), and does unless told otherwise. The drive can read and seek faster, the picture's edges can be cut off, and cheats (src/tdo/cheats.c) are an
    address and a value. A frame that running ahead throws away isn't made into a picture. Achievements read the DRAM.
    All of it is off by default, and then nothing differs.
 

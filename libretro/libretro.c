@@ -53,7 +53,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 			{ "175%", NULL }, { "200%", NULL }, { "225%", NULL }, { "250%", NULL }, { "275%", NULL }, { "300%", NULL },
 			{ "325%", NULL }, { "350%", NULL }, { "375%", NULL }, { "400%", NULL }, { NULL, NULL } }, "100%" },
 	{ "arq_3do_cpu_clock_boot", "CPU Clock During Boot", NULL,
-		"100%: the console and the disc's system start at normal speed, and CPU Clock applies once the game draws. Some games don't start otherwise. CPU Clock: from power-on.",
+		"100%: the console and the disc's system start at normal speed, and CPU Clock applies once the game draws or plays sound. Some games don't start otherwise. CPU Clock: from power-on.",
 		NULL, "system", { { "stock", "100%" }, { "clock", "CPU Clock" }, { NULL, NULL } }, "stock" },
 	{ "arq_3do_resolution", "Resolution", NULL,
 		"2x draws the shapes games are made of at twice the width and height: slanted edges and textures of 3D games get sharper. Films, and what a game draws dot by dot, stay as they are. It takes a fast device.",
