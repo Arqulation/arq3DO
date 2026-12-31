@@ -246,6 +246,8 @@ struct Tdo {
 	// How it differs from the real one, by the player's wish; all 0: not at all
 	int faster;                   // the CPU's and the cel engine's clock, in quarters more (or less) than theirs
 	int discRate, discSeek;       // the drive reads and seeks this many times as fast (0 too: 1)
+	int gunAcross, gunDown;       // where a gun's shots land beside where it points, in dots and lines
+	bool gunNtsc;                 // a PAL console's guns count as an NTSC one's
 	bool unseen;                  // nobody will see this field: its picture isn't made
 	struct TdoSharp* sharp;       // NULL: the picture is only the console's own
 	struct DspJit* dspJit;        // its recompiler (dsp-jit.h), or NULL

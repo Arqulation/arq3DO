@@ -37,7 +37,9 @@ and isn't planned.
    board's ROM is half a console's, and is taken to be there twice. A home game finds the
    flight stick and has it calibrated, with its throttle felt in the cockpit,
    and another is played with the mouse. A gun works on a PAL console too,
-   but the one game tried there reckons with NTSC's lines, so its shots land about 70 lines too low.
+   but the one game tried there reckons with NTSC's lines, so its shots land about 70 lines too low
+   and to one side. Gun Timing counts as an NTSC console's gun for such games, and Gun Offset Across and Gun Offset Down move
+   where the shots land.
 
 7. **The app of its own.** It builds for 64-bit ARM and x86-64, runs home and arcade discs at the right speed and writes
    the battery's memory to its save file. Its menus are right, with and without

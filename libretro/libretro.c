@@ -29,7 +29,13 @@ static bool loaded;
 
 // --- The options
 
-// The edges' (every list of values is its option's own, so a macro)
+// (every list of values is its option's own, so a macro)
+#define GUN_OFFSETS { \
+	{ "-80", NULL }, { "-72", NULL }, { "-64", NULL }, { "-56", NULL }, { "-48", NULL }, { "-40", NULL }, { "-32", NULL }, { "-28", NULL }, { "-24", NULL }, { "-20", NULL }, { "-16", NULL }, { "-14", NULL }, { "-12", NULL }, \
+	{ "-10", NULL }, { "-8", NULL }, { "-6", NULL }, { "-4", NULL }, { "-2", NULL }, { "0", NULL }, { "2", NULL }, { "4", NULL }, { "6", NULL }, { "8", NULL }, { "10", NULL }, { "12", NULL }, { "14", NULL }, \
+	{ "16", NULL }, { "20", NULL }, { "24", NULL }, { "28", NULL }, { "32", NULL }, { "40", NULL }, { "48", NULL }, { "56", NULL }, { "64", NULL }, { "72", NULL }, { "80", NULL }, \
+	{ NULL, NULL } }
+// The edges'
 #define CROPS { { "0", NULL }, { "1", NULL }, { "2", NULL }, { "3", NULL }, { "4", NULL }, { "5", NULL }, { "6", NULL }, \
 			{ "7", NULL }, { "8", NULL }, { "10", NULL }, { "12", NULL }, { "14", NULL }, { "16", NULL }, { "20", NULL }, \
 			{ "24", NULL }, { NULL, NULL } }
@@ -76,6 +82,15 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "input", { { "Light Gun", NULL }, { "Touchscreen", NULL }, { "Left Stick", NULL }, { NULL, NULL } }, "Light Gun" },
 	{ "arq_3do_crosshair", "Gun Crosshair", NULL, "A crosshair where each gun points.",
 		NULL, "input", { { "On", NULL }, { "Off", NULL }, { NULL, NULL } }, "On" },
+	{ "arq_3do_gun_timing", "Gun Timing", NULL,
+		"NTSC is for games that aim a gun wrongly on a European (PAL) console because they reckon with an American one's lines. It changes nothing on NTSC consoles.",
+		NULL, "input", { { "Console", NULL }, { "NTSC", NULL }, { NULL, NULL } }, "Console" },
+	{ "arq_3do_gun_offset_x", "Gun Offset Across (pixels)", NULL,
+		"Moves where a gun's shots land, for a game whose shots land beside the crosshair: below 0 to the left, above 0 to the right.",
+		NULL, "input", GUN_OFFSETS, "0" },
+	{ "arq_3do_gun_offset_y", "Gun Offset Down (lines)", NULL,
+		"The same, up and down: below 0 up, above 0 down.",
+		NULL, "input", GUN_OFFSETS, "0" },
 	{ "arq_3do_mouse_sensitivity", "Mouse Sensitivity", NULL, NULL,
 		NULL, "input", { { "25%", NULL }, { "50%", NULL }, { "75%", NULL }, { "100%", NULL }, { "125%", NULL }, { "150%", NULL }, { "200%", NULL },
 			{ NULL, NULL } }, "100%" },
@@ -101,7 +116,8 @@ static struct retro_core_options_v2 options = { categories, optionDefinitions };
 
 static int number(const char* key, int otherwise) {
 	const char* const value = optionValue(environ_cb, key);
-	return value && *value >= '0' && *value <= '9' ? atoi(value) : otherwise;
+	const char* const digits = value && *value == '-' ? value + 1 : value;
+	return digits && *digits >= '0' && *digits <= '9' ? atoi(value) : otherwise;
 }
 
 static struct Crop crop;
@@ -119,6 +135,9 @@ static void readOptions(void) {
 	stockDuringBoot = !optionIs(environ_cb, "arq_3do_cpu_clock_boot", "clock");
 	tdo.discRate = number("arq_3do_cd_read", 1);
 	tdo.discSeek = optionIs(environ_cb, "arq_3do_cd_seek", "Instant") ? 10000 : number("arq_3do_cd_seek", 1);
+	tdo.gunNtsc = optionIs(environ_cb, "arq_3do_gun_timing", "NTSC");
+	tdo.gunAcross = number("arq_3do_gun_offset_x", 0);
+	tdo.gunDown = number("arq_3do_gun_offset_y", 0);
 	crop = (struct Crop) { number("arq_3do_crop_left", 0), number("arq_3do_crop_right", 0), number("arq_3do_crop_top", 0),
 		number("arq_3do_crop_bottom", 0) };
 	controlsCrop(&crop);

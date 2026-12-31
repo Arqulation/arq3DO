@@ -13,6 +13,7 @@
 //   -D FIELD,DISC   opens the tray at this field, and closes it with this disc 120 fields later
 //   -P KIND,X,Y[,FROM,TO]   a mouse, gun or stick before the pad: the mouse moves so much a field (in these fields alone),
 //               the gun points there (0 to 65535), the stick is held there (0 to 1023). Its buttons are the upper 16 bits of -b's
+//   -G X,Y[,1]  a gun's shots land so many dots and lines beside where it points; 1: it counts as on an NTSC console
 //   -F          the pad is the first in the chain, and those come after it
 //   -J          with the recompiler
 //   -B          with the block interpreter
@@ -111,7 +112,7 @@ int main(int argc, char** argv) {
 	int ahead = 0;
 	int sample = 0;
 
-	while ((option = getopt(argc, argv, "2d:k:n:s:e:m:b:ltA:Sp:a:N:D:JBHFEP:C:R:K:V:")) != -1) {
+	while ((option = getopt(argc, argv, "2G:d:k:n:s:e:m:b:ltA:Sp:a:N:D:JBHFEP:C:R:K:V:")) != -1) {
 		switch (option) {
 		case 'd': disc = optarg; break;
 		case 'k': kanji = optarg; break;
@@ -152,6 +153,7 @@ int main(int argc, char** argv) {
 				return 1;
 			}
 			break;
+		case 'G': { int ntsc = 0; sscanf(optarg, "%d,%d,%d", &t.gunAcross, &t.gunDown, &ntsc); t.gunNtsc = ntsc; break; }
 		case 'F': padFirst = true; break;
 		case 'E': european = true; break;
 		case 'P': {

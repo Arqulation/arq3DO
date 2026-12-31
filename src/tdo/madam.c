@@ -180,10 +180,15 @@ enum { BUS_WORD = 7 };            // one written to memory
 // A gun counts at 20 MHz from the start of a line in the vertical blank until it sees the beam: so many lines before
 // the picture's first, then 11.8 us into each line to its left edge.
 static uint32_t gunCount(struct Tdo* t, const struct TdoDevice* d) {
-	enum { EDGE = 236 };
-	int const line = t->pal ? 12800 : 12711, across = t->pal ? 1051 : 1024, above = t->pal ? 46 : 10;  // (line in tenths)
-	int const y = d->y * tdoHeight(t) >> 16;
-	return (uint32_t) ((above + y) * line / 10 + EDGE + (d->x * across >> 16));
+	enum { EDGE = 236, NTSC_WIDTH = 320, NTSC_HEIGHT = 240 };
+	bool const pal = t->pal && !t->gunNtsc;
+	int const line = pal ? 12800 : 12711, across = pal ? 1051 : 1024, above = pal ? 46 : 10;  // (line in tenths)
+	int const width = pal ? tdoWidth(t) : NTSC_WIDTH, height = pal ? tdoHeight(t) : NTSC_HEIGHT;
+	// (NTSC's picture is in the middle of PAL's)
+	int const x = (d->x * tdoWidth(t) >> 8) - (tdoWidth(t) - width) * 128 + t->gunAcross * 256;
+	int const y = (d->y * tdoHeight(t) >> 16) - (tdoHeight(t) - height) / 2 + t->gunDown;
+	int const count = (above + y) * line / 10 + EDGE + (int) ((int64_t) x * across / (width * 256));
+	return count > 0 ? (uint32_t) count : 0;
 }
 
 static void put32(uint8_t* out, uint32_t v) {

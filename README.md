@@ -19,7 +19,9 @@ others. Select is the coin slot, L3 the service button; the guns are aimed as th
 turns with the left stick, the directions or a mouse.
 
 The left stick presses the pad's directions too, unless Left Stick as D-Pad is off. With a flight stick, or a gun aimed
-by the stick, it does that work instead.
+by the stick, it does that work instead. Where a game's shots land beside the crosshair, Gun Offset Across and Gun
+Offset Down set them right; on a PAL
+console try Gun Timing at NTSC first.
 
 Discs: `.chd`, `.cue`, `.ccd`, `.iso`, `.mds`, `.ecm`, `.m3u`, or a `.zip` or `.7z` with one inside. The Archives option says
 how those two are read.
