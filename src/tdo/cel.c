@@ -1199,6 +1199,8 @@ static uint32_t pointer(struct Tdo* t, uint32_t at, bool absolute) { return load
 void celStart(struct Tdo* t) {
 	t->cels.next = madamDma(t, 26)[1];
 	t->cels.running = true;
+	// (Its system starts the engine when a program in user mode asks. A BIOS's intro does without either)
+	t->cels.started |= (t->cpu.spsr & 0x1F) == 0x10;
 }
 
 void celRun(struct Tdo* t) {

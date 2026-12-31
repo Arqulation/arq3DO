@@ -101,6 +101,7 @@ struct TdoMadam {
 // The cel engine: what it keeps from one control block to the next
 struct TdoCels {
 	bool running;
+	bool started;                 // the disc's program has drawn since the console last started: its system is up
 	uint32_t next;                // the control block to come
 	uint32_t flags, pre0, pre1, pixc;
 	int32_t x, y, hdx, hdy, vdx, vdy, hddx, hddy;

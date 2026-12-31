@@ -122,7 +122,7 @@ void tdoWrite(struct Tdo* t, uint32_t address, uint32_t value, uint32_t mask) {
 
 static void start(struct Tdo* t, bool watchdog) {
 	t->overlay = true;
-	t->bitten = t->reset = t->abort = false;
+	t->bitten = t->reset = t->abort = t->cels.started = false;
 	clioReset(t, watchdog);
 	madamReset(t);
 	dspReset(t);

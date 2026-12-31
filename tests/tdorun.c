@@ -69,6 +69,8 @@ static void picture(const char* name, const uint32_t* dots, int scale) {
 
 // With -2, the one at twice the size goes beside it, its name with an x at the end
 static int speedClock = 100, clockFrom;
+static int programAt;                 // the first field in which the disc's program drew
+static bool clockStarted;             // only once the disc's program has started
 static struct TdoCheats cheats;
 static void pictures(const char* name) {
 	picture(name, t.picture, 1);
@@ -140,6 +142,7 @@ int main(int argc, char** argv) {
 		case 'C':                                                 // the clock, in percent, and from which field on
 			speedClock = atoi(optarg);
 			clockFrom = strchr(optarg, ',') ? atoi(strchr(optarg, ',') + 1) : 0;
+			clockStarted = strstr(optarg, ",started") != NULL;
 			break;
 		case 'R': t.discRate = atoi(optarg); break;
 		case 'K': t.discSeek = atoi(optarg); break;
@@ -229,9 +232,12 @@ int main(int argc, char** argv) {
 				}
 				d->z = 512;
 			}
-			t.faster = i >= clockFrom ? speedClock / 25 - 4 : 0;
+			t.faster = i >= clockFrom && (t.cels.started || !clockStarted) ? speedClock / 25 - 4 : 0;
 			cheatsApply(&t, &cheats);
 			tdoRunField(&t);
+			if (t.cels.started && !programAt) {
+				programAt = i;
+			}
 			clock_t const ran = clock();
 			uint32_t const hash = (uint32_t) crc32(0, (const uint8_t*) t.picture, tdoWidth(&t) * tdoHeight(&t) * 4);
 			all = (uint32_t) crc32(all, (const uint8_t*) &hash, 4);
@@ -282,6 +288,7 @@ int main(int argc, char** argv) {
 			printf(memory == allFromHalf ? "the state replays the same\n" : "the state replays DIFFERENTLY\n");
 		} else {
 			allFromHalf = memory;
+			printf("the disc's program draws from field %d on\n", programAt);
 			printf("end: pc %08x cpsr %08x, everything %08x, %.2f s\n", t.cpu.r[15] - 4, t.cpu.cpsr, memory, (double) (clock() - start) / CLOCKS_PER_SEC);
 			if (speed && slowest) {
 				printf("slowest: %.0f%% from field %d\n", 60 / 59.94 * CLOCKS_PER_SEC / (double) slowest * 100, slowestAt);

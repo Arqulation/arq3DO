@@ -210,6 +210,7 @@ void cpuRestart(struct Tdo* t) {
 		return;
 	}
 	t->reset = false;
+	t->cels.started = false;
 	t->overlay = true;
 	tdoMemorySet(t);
 	tdoLog(t, "restart, for %02x", t->clio.cstat);

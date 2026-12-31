@@ -47,10 +47,13 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "system", { { "recompiler", "Recompiler" }, { "blocks", "Block Interpreter" }, { "interpreter", "Interpreter" }, { NULL, NULL } }, "recompiler" },
 #endif
 	{ "arq_3do_cpu_clock", "CPU Clock", NULL,
-		"The speed of the CPU and of the cel engine, which draws, against the real console's. Above 100% makes games with a low frame rate smoother, but takes a faster device, and some games run too fast or break. A game that stops while it starts may take the change later on. Below 100% slows them down.",
+		"The speed of the CPU and of the cel engine, which draws, against the real console's. Above 100% makes games with a low frame rate smoother, but takes a faster device, and some games run too fast or break. Below 100% slows them down.",
 		NULL, "system", { { "25%", NULL }, { "50%", NULL }, { "75%", NULL }, { "100%", NULL }, { "125%", NULL }, { "150%", NULL },
 			{ "175%", NULL }, { "200%", NULL }, { "225%", NULL }, { "250%", NULL }, { "275%", NULL }, { "300%", NULL },
 			{ "325%", NULL }, { "350%", NULL }, { "375%", NULL }, { "400%", NULL }, { NULL, NULL } }, "100%" },
+	{ "arq_3do_cpu_clock_boot", "CPU Clock During Boot", NULL,
+		"100%: the console and the disc's system start at normal speed, and CPU Clock applies once the game draws. Some games don't start otherwise. CPU Clock: from power-on.",
+		NULL, "system", { { "stock", "100%" }, { "clock", "CPU Clock" }, { NULL, NULL } }, "stock" },
 	{ "arq_3do_resolution", "Resolution", NULL,
 		"2x draws the shapes games are made of at twice the width and height: slanted edges and textures of 3D games get sharper. Films, and what a game draws dot by dot, stay as they are. It takes a fast device.",
 		NULL, "video", { { "1x", NULL }, { "2x", NULL }, { NULL, NULL } }, "1x" },
@@ -96,6 +99,8 @@ static int number(const char* key, int otherwise) {
 }
 
 static struct Crop crop;
+static int cpuClock;           // the CPU Clock option, as Tdo's faster
+static bool stockDuringBoot;
 
 static void readOptions(void) {
 	optionsRefresh(environ_cb);
@@ -104,7 +109,8 @@ static void readOptions(void) {
 	jitSetCore(&tdo, !cpu ? CORE_RECOMPILER : !strcmp(cpu, "interpreter") ? CORE_INTERPRETER : !strcmp(cpu, "blocks") ? CORE_BLOCKS : CORE_RECOMPILER);
 	sharpSet(&tdo, optionIs(environ_cb, "arq_3do_resolution", "2x"));
 	int const clock = number("arq_3do_cpu_clock", 100) / 25;
-	tdo.faster = clock < 1 ? 0 : (clock > 16 ? 16 : clock) - 4;
+	cpuClock = clock < 1 ? 0 : (clock > 16 ? 16 : clock) - 4;
+	stockDuringBoot = !optionIs(environ_cb, "arq_3do_cpu_clock_boot", "clock");
 	tdo.discRate = number("arq_3do_cd_read", 1);
 	tdo.discSeek = optionIs(environ_cb, "arq_3do_cd_seek", "Instant") ? 10000 : number("arq_3do_cd_seek", 1);
 	crop = (struct Crop) { number("arq_3do_crop_left", 0), number("arq_3do_crop_right", 0), number("arq_3do_crop_top", 0),
@@ -294,6 +300,8 @@ void retro_run(void) {
 	// (Running ahead, most frames are never seen)
 	int enabled = RETRO_AV_ENABLE_VIDEO;
 	tdo.unseen = environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &enabled) && !(enabled & RETRO_AV_ENABLE_VIDEO);
+	// (Whether the game has started is the console's state, not this run's: states and running ahead go by it too)
+	tdo.faster = stockDuringBoot && !tdo.cels.started ? 0 : cpuClock;
 	tdoRunField(&tdo);
 	audio_batch_cb(tdo.samples, tdo.sampleCount);
 	int const scale = tdo.sharp ? 2 : 1;
