@@ -78,7 +78,12 @@ if(ANDROID)
 endif()
 target_link_libraries(arq_3do_libretro arq_3do arqulators-libretro ZLIB::ZLIB m)
 set_target_properties(arq_3do_libretro PROPERTIES PREFIX "")
-target_link_options(arq_3do_libretro PRIVATE -Wl,--version-script=${ARQULATORS_LINK_SCRIPT} -Wl,--no-undefined)
+if(APPLE)
+	# Apple's linker has no version script; it exports by name and refuses undefined names by itself
+	target_link_options(arq_3do_libretro PRIVATE -Wl,-exported_symbol,_retro_*)
+else()
+	target_link_options(arq_3do_libretro PRIVATE -Wl,--version-script=${ARQULATORS_LINK_SCRIPT} -Wl,--no-undefined)
+endif()
 
 # arq_3do, the standalone app: Arqulators' (arqulators/app) with the core linked in, named by app.cmake
 option(ARQ_3DO_APP "Build arq_3do, the standalone SDL2 app" OFF)

@@ -26,7 +26,7 @@ static int32_t number(void) {    // 16.16, up to +-32
 	return (int32_t) (seed >> 10 & 0x3FFFFF) - 0x200000;
 }
 
-static void wait(void) {
+static void waitForMadam(void) {
 	while (madamRead(t, 0x7F8) & 1) {
 		t->cpu.time++;
 	}
@@ -55,7 +55,7 @@ int main(void) {
 			for (int i = 0; i < size && k < 100; i++) {
 				madamWrite(t, 0x640 + i * 4, (uint32_t) v[k][i]);
 			}
-			wait();
+			waitForMadam();
 			madamWrite(t, 0x7FC, k < 100 ? process : 0);
 			for (int row = 0; row < size && k; row++) {
 				int64_t sum = 0;
@@ -78,7 +78,7 @@ int main(void) {
 	madamWrite(t, 0x648, 4 << 16);
 	madamWrite(t, 0x7FC, 3);
 	check("N/Z before the banks are exchanged", madamRead(t, 0x698), 2 << 16);
-	wait();
+	waitForMadam();
 	madamWrite(t, 0x7FC, 0);
 	check("x N/Z", madamRead(t, 0x660), 4 << 16);
 	check("y N/Z", madamRead(t, 0x664), (uint32_t) (-6 * 65536));
@@ -87,7 +87,7 @@ int main(void) {
 	// Too big for 16.16: the biggest number there is, by its sign
 	madamWrite(t, 0x600, 0x7FFF0000);
 	madamWrite(t, 0x7FC, 2);
-	wait();
+	waitForMadam();
 	madamWrite(t, 0x7FC, 0);
 	check("overflow", madamRead(t, 0x660), 0x7FFFFFFF);
 	check("its status", madamRead(t, 0x7F8), 0x24);
