@@ -13,6 +13,7 @@
 
 #include <stdio.h>
 #include <sys/mman.h>
+#include "codemem.h"
 #include <unistd.h>
 
 // Settings from the environment for finding faults: ARQ_3DO_SMCLOG logs writes to compiled code, ARQ_3DO_DUMP=<directory>
@@ -147,10 +148,23 @@ static void addPages(struct Jit* jit, struct Block* block) {
 	}
 }
 
+// Brackets a backend's writes to the code memory. Only memory that code runs from is switched:
+// a host that refused it may fault the switch.
+#define WRITE_CODE(jit, write) \
+	do { \
+		if ((jit)->backend != &jitOpsBackend) { \
+			codeMemWrite(); \
+		} \
+		write; \
+		if ((jit)->backend != &jitOpsBackend) { \
+			codeMemRun(); \
+		} \
+	} while (0)
+
 // Points jumps into a block that is going away back at their stubs, which look the target up.
 static void unlinkIncoming(struct Jit* jit, struct Block* block) {
 	for (struct Link* link = block->incoming; link; link = link->nextIncoming) {
-		jit->backend->patchJump(link->site, link->stub);
+		WRITE_CODE(jit, jit->backend->patchJump(link->site, link->stub));
 		link->to = NULL;
 	}
 	block->incoming = NULL;
@@ -164,7 +178,7 @@ static void removeOutgoing(struct Jit* jit, struct Block* block) {
 			continue;
 		}
 		// Points the exit back at its stub, so a revived block links afresh.
-		jit->backend->patchJump(link->site, link->stub);
+		WRITE_CODE(jit, jit->backend->patchJump(link->site, link->stub));
 		struct Link** prev = &link->to->incoming;
 		while (*prev && *prev != link) {
 			prev = &(*prev)->nextIncoming;
@@ -941,7 +955,7 @@ static void linkExit(struct Jit* jit, struct Link* link, struct Block* target) {
 	link->to = target;
 	link->nextIncoming = target->incoming;
 	target->incoming = link;
-	jit->backend->patchJump(link->site, link->careful ? target->entries[link->index] : target->entry);
+	WRITE_CODE(jit, jit->backend->patchJump(link->site, link->careful ? target->entries[link->index] : target->entry));
 }
 
 static void idleSpan(struct Jit* jit, const struct Block* block, const struct Inst* last);
@@ -1005,7 +1019,8 @@ static struct Block* compileBlock(struct Tdo* t, uint32_t pc, struct Block* pare
 	}
 	// A full code memory reclaims a slot to make room, but not the one the block this copies is in
 	jit->pinned = parent;
-	bool const compiled = jit->backend->compile(jit, block, insts, count);
+	bool compiled;
+	WRITE_CODE(jit, compiled = jit->backend->compile(jit, block, insts, count));
 	jit->pinned = NULL;
 	if (!compiled) {
 		free(block->sites);
@@ -1580,7 +1595,7 @@ void jitDeinit(struct Tdo* t) {
 
 // The code memory, or NULL
 static uint8_t* mapCode(size_t size, bool executable) {
-	void* const code = mmap(NULL, size, PROT_READ | PROT_WRITE | (executable ? PROT_EXEC : 0), MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	void* const code = mmap(NULL, size, PROT_READ | PROT_WRITE | (executable ? PROT_EXEC : 0), executable ? CODEMEM_FLAGS : MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	return code == MAP_FAILED ? NULL : code;
 }
 
@@ -1617,7 +1632,11 @@ static void jitInit(struct Tdo* t, enum TdoCore core) {
 	jit->pages[CODE_RAM] = calloc(jit->pageCount[CODE_RAM], sizeof(struct PageNode*));
 	jit->codeNext = jit->code;
 	jit->fiqReturn = 1;
-	if (!jit->code || !jit->marks || !jit->lookup || !jit->pages[CODE_RAM] || !jit->backend->init(jit)) {
+	bool ok = jit->code && jit->marks && jit->lookup && jit->pages[CODE_RAM];
+	if (ok) {
+		WRITE_CODE(jit, ok = jit->backend->init(jit));
+	}
+	if (!ok) {
 		jitDeinit(t);
 		return;
 	}

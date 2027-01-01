@@ -14,14 +14,28 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include "codemem.h"
 
 #ifndef DSP_JIT_WARM
 #define DSP_JIT_WARM 8             // runs before an instruction gets blocks
 #endif
 enum { CODE_SIZE = 256 << 10, WARM = DSP_JIT_WARM, MOVES = 32 };
 
+// Brackets a backend's writes to the code memory. Only memory that code runs from is switched:
+// a host that refused it may fault the switch.
+#define WRITE_CODE(jit, write) \
+	do { \
+		if ((jit)->backend != &dspOpsBackend) { \
+			codeMemWrite(); \
+		} \
+		write; \
+		if ((jit)->backend != &dspOpsBackend) { \
+			codeMemRun(); \
+		} \
+	} while (0)
+
 static void* map(bool executable) {
-	void* const code = mmap(NULL, CODE_SIZE, PROT_READ | PROT_WRITE | (executable ? PROT_EXEC : 0), MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	void* const code = mmap(NULL, CODE_SIZE, PROT_READ | PROT_WRITE | (executable ? PROT_EXEC : 0), executable ? CODEMEM_FLAGS : MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	return code == MAP_FAILED ? NULL : code;
 }
 
@@ -47,7 +61,7 @@ void dspJitInit(struct Tdo* t, bool native) {
 	jit->code = code;
 	jit->size = CODE_SIZE;
 	jit->e = (struct Emitter) { jit->code, jit->code, jit->code + CODE_SIZE };
-	jit->backend->init(jit);
+	WRITE_CODE(jit, jit->backend->init(jit));
 	jit->first = jit->e.p;
 	t->dspJit = jit;
 }
@@ -179,7 +193,8 @@ int dspJitRun(struct Tdo* t, int left) {
 			at->refused = true;
 			return 0;
 		}
-		const void* const code = jit->backend->compile(jit, &p);
+		const void* code;
+		WRITE_CODE(jit, code = jit->backend->compile(jit, &p));
 		if (!code) {
 			dspJitFlush(t);
 			return 0;
