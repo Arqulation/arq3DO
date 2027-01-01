@@ -154,6 +154,44 @@ void controlsReset(void) {
 	}
 }
 
+// What the controllers keep from one field to the next. Without it a state would play on differently: after each frame
+// that running ahead takes back, and for one of two players in netplay.
+struct Kept {
+	int32_t mouse, x, y;          // there is one, and its way that the console hasn't read yet
+	int32_t rest[2], aim[2];
+};
+
+size_t controlsStateSize(void) { return sizeof(struct Kept) * TDO_PORTS; }
+
+void controlsSave(const struct Tdo* t, void* data) {
+	for (int i = 0; i < TDO_PORTS; i++) {
+		const struct TdoDevice* const d = &t->pads[i];
+		bool const mouse = d->kind == TDO_MOUSE;
+		struct Kept const k = { mouse, mouse ? d->x : 0, mouse ? d->y : 0, { mouseRest[i][0], mouseRest[i][1] }, { aimAt[i][0], aimAt[i][1] } };
+		memcpy((uint8_t*) data + i * sizeof(k), &k, sizeof(k));
+	}
+}
+
+static int within(int v, int most) { return v < 0 ? 0 : v > most ? most : v; }
+
+static int way(int v) { return v < -65535 ? -65535 : v > 65535 ? 65535 : v; }
+
+void controlsLoad(struct Tdo* t, const void* data) {
+	for (int i = 0; i < TDO_PORTS; i++) {
+		struct Kept k;
+		memcpy(&k, (const uint8_t*) data + i * sizeof(k), sizeof(k));
+		if (k.mouse) {
+			t->pads[i] = (struct TdoDevice) { .kind = TDO_MOUSE, .x = way(k.x), .y = way(k.y) };
+		} else if (t->pads[i].kind == TDO_MOUSE) {
+			t->pads[i] = (struct TdoDevice) { .kind = TDO_PAD };
+		}
+		for (int j = 0; j < 2; j++) {
+			mouseRest[i][j] = k.rest[j] % 100;
+			aimAt[i][j] = within(k.aim[j], 65535);
+		}
+	}
+}
+
 // A stick's axis, -32767 to 32767: the deadzone taken out, and the rest stretched over the range
 static int axis(retro_input_state_t state, unsigned port, unsigned index, unsigned id) {
 	int const v = state(port, RETRO_DEVICE_ANALOG, index, id);
@@ -164,8 +202,6 @@ static int axis(retro_input_state_t state, unsigned port, unsigned index, unsign
 	int const out = (far - deadzone) * 32767 / (32767 - deadzone);
 	return v < 0 ? -out : out;
 }
-
-static int within(int v, int most) { return v < 0 ? 0 : v > most ? most : v; }
 
 static void readMouse(struct TdoDevice* d, unsigned port, retro_input_state_t state) {
 	int moved[2] = { state(port, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_X), state(port, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_Y) };
@@ -264,6 +300,9 @@ void controlsRead(struct Tdo* t, retro_input_state_t state) {
 	}
 	if (cabinet == TDO_CABINET_BALLS) {
 		t->pads[t->padCount++] = (struct TdoDevice) { .kind = TDO_PANEL, .buttons = panel };
+	}
+	for (int i = t->padCount; i < TDO_PORTS; i++) {
+		t->pads[i] = (struct TdoDevice) { .kind = TDO_PAD };   // (unplugged)
 	}
 }
 

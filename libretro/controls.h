@@ -17,6 +17,10 @@ void controlsCabinet(enum TdoCabinet cabinet);      // an arcade game has its ca
 struct Crop { int left, right, top, bottom; };
 void controlsCrop(const struct Crop* crop);         // what is cut off the picture's edges: a gun is aimed at the rest
 void controlsReset(void);
+// What they keep from one field to the next, for a save state
+size_t controlsStateSize(void);
+void controlsSave(const struct Tdo* t, void* data);
+void controlsLoad(struct Tdo* t, const void* data);
 void controlsRead(struct Tdo* t, retro_input_state_t state);
 void controlsDraw(struct Tdo* t);                   // the crosshairs, over the finished picture
 

@@ -518,19 +518,24 @@ void retro_reset(void) {
 	memcpy(tdo.nvram, kept, sizeof(kept));
 }
 
-size_t retro_serialize_size(void) { return tdoStateSize(); }
+// The console, then what the controllers keep (states from 1.0.1 and before end with the console)
+size_t retro_serialize_size(void) { return tdoStateSize() + controlsStateSize(); }
 
 bool retro_serialize(void* data, size_t size) {
-	if (!loaded || size < tdoStateSize()) {
+	if (!loaded || size < retro_serialize_size()) {
 		return false;
 	}
 	tdoSaveState(&tdo, data);
+	controlsSave(&tdo, (uint8_t*) data + tdoStateSize());
 	return true;
 }
 
 bool retro_unserialize(const void* data, size_t size) {
 	if (!loaded || !tdoLoadState(&tdo, data, size)) {
 		return false;
+	}
+	if (size >= retro_serialize_size()) {
+		controlsLoad(&tdo, (const uint8_t*) data + tdoStateSize());
 	}
 	// (Running ahead comes back to nearly the same moment every frame)
 	int context = RETRO_SAVESTATE_CONTEXT_NORMAL;
