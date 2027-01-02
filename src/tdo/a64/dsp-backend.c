@@ -5,6 +5,7 @@
 // The sound DSP's recompiler: the 64-bit ARM backend (dsp-jit.c is the part for every host).
 
 #include "../dsp-jit.h"
+#include "codemem.h"
 
 // Kept in registers while compiled code runs:
 //   x19  the DSP   w20  its accumulator   w21  its carry   x22  the machine
@@ -296,7 +297,7 @@ static const void* backendDspCompile(struct DspJit* jit, const struct DspPlan* p
 	}
 	aStrh(e, 1, R_DSP, AT(pc));
 	aB(e, jit->code);
-	__builtin___clear_cache((char*) start, (char*) e->p);
+	codeMemFlush((char*) start, (char*) e->p);
 	return start;
 }
 
@@ -321,7 +322,7 @@ static void backendDspInit(struct DspJit* jit) {
 	aLdr(e, R_ACC, R_DSP, AT(acc));
 	aLdrb(e, R_CARRY, R_DSP, AT(carry));
 	aBr(e, 1);
-	__builtin___clear_cache((char*) jit->code, (char*) e->p);
+	codeMemFlush((char*) jit->code, (char*) e->p);
 }
 
 static int enter(struct Tdo* t, const struct DspBlock* block, int left) {
